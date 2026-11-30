@@ -1116,7 +1116,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     if (tiers.length === 0) return;
     if (
       !confirm(
-        `Deseja deletar (limpar) ${tiers.length === 1 ? 'este horário' : `os ${tiers.length} horários selecionados`} do Grupo ${groupId}?`
+        `Deseja excluir permanentemente ${tiers.length === 1 ? 'este horário' : `os ${tiers.length} horários selecionados`} do Grupo ${groupId} e remover todas as condições vinculadas?`
       )
     ) {
       return;
@@ -1126,21 +1126,38 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       const baseList = exists ? prev : [...prev, createDefaultGroupConfig(groupId)];
       return baseList.map((gc) => {
         if (gc.id !== groupId) return gc;
-        const next = { ...gc };
+        const prevDeleted = gc.deletedTiers || [];
+        const nextDeleted = Array.from(new Set([...prevDeleted, ...tiers]));
+        const next = { ...gc, deletedTiers: nextDeleted };
         for (const tier of tiers) {
-          next[tier] = computeShiftLabels({
-            workStart: '',
-            breakStart: '',
-            breakEnd: '',
-            workEnd: '',
-            saturdayStart: '',
-            saturdayEnd: '',
-            weeklyHours: tier === 'shift44h' ? 44 : tier === 'shift40h' ? 40 : 42,
-          });
+          if (tier === 'saturdayOff42h') {
+            delete next.saturdayOff42h;
+          } else {
+            next[tier] = computeShiftLabels({
+              workStart: '',
+              breakStart: '',
+              breakEnd: '',
+              workEnd: '',
+              saturdayStart: '',
+              saturdayEnd: '',
+              weeklyHours: tier === 'shift44h' ? 44 : tier === 'shift40h' ? 40 : 42,
+            });
+          }
         }
         return next;
       });
     });
+    if (tiers.includes('saturdayOff42h')) {
+      setEmployees((prev) =>
+        prev.map((emp) => {
+          if (emp.group !== groupId || !emp.customShift) return emp;
+          const nextCustom = { ...emp.customShift };
+          delete nextCustom.saturdayOffBreakStart;
+          delete nextCustom.saturdayOffBreakEnd;
+          return { ...emp, customShift: nextCustom };
+        })
+      );
+    }
     setSelectedGroupShiftTiers((prev) => prev.filter((t) => !tiers.includes(t)));
   };
 
@@ -3459,19 +3476,22 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                   <button
                     type="button"
                     onClick={() => {
-                      const allTiers: Array<'shift42h' | 'saturdayOff42h' | 'shift44h' | 'shift40h'> = [
-                        'shift42h',
-                        'saturdayOff42h',
-                        'shift44h',
-                        'shift40h',
-                      ];
+                      const visibleTiers = (
+                        ['shift42h', 'saturdayOff42h', 'shift44h', 'shift40h'] as const
+                      ).filter((t) => !selectedGroupConfig.deletedTiers?.includes(t));
                       setSelectedGroupShiftTiers((prev) =>
-                        prev.length === allTiers.length ? [] : allTiers
+                        prev.length === visibleTiers.length ? [] : [...visibleTiers]
                       );
                     }}
                     className="px-2.5 py-1 rounded-lg border border-industrial-border bg-white text-[11px] font-semibold text-industrial-text hover:border-cyber-emerald"
                   >
-                    {selectedGroupShiftTiers.length === 4 ? 'Desmarcar todos' : 'Selecionar todos'}
+                    {selectedGroupShiftTiers.length > 0 &&
+                    selectedGroupShiftTiers.length ===
+                      (['shift42h', 'saturdayOff42h', 'shift44h', 'shift40h'] as const).filter(
+                        (t) => !selectedGroupConfig.deletedTiers?.includes(t)
+                      ).length
+                      ? 'Desmarcar todos'
+                      : 'Selecionar todos'}
                   </button>
                   <button
                     type="button"
@@ -3508,7 +3528,9 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                   { key: 'shift44h', title: 'Vigência 44h Semanais (Seg–Sex + Sábado)' },
                   { key: 'shift40h', title: 'Vigência 40h Semanais (Seg–Sex)' },
                 ] as const
-              ).map(({ key, title }) => {
+              )
+                .filter(({ key }) => !selectedGroupConfig.deletedTiers?.includes(key))
+                .map(({ key, title }) => {
                 const st =
                   (selectedGroupConfig[key] as ShiftTemplate) ||
                   createDefaultGroupConfig(selectedGroupForHours).shift42h;

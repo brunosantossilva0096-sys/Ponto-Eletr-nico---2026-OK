@@ -64,6 +64,8 @@ export interface CustomShiftProfile {
   saturdayOffShift?: Partial<ShiftTemplate>; // Horário Seg-Sex quando folga no sábado
 }
 
+export type GroupShiftTierKey = 'shift42h' | 'saturdayOff42h' | 'shift44h' | 'shift40h';
+
 export interface GroupConfig {
   id: GroupId;
   label?: string;
@@ -72,6 +74,7 @@ export interface GroupConfig {
   shift40h: ShiftTemplate;
   saturdayOff42h?: ShiftTemplate;
   saturdayOff44h?: ShiftTemplate;
+  deletedTiers?: GroupShiftTierKey[]; // Vigências excluídas permanentemente pelo usuário
   minDailyPresent?: number; // Mínimo de presentes por dia neste grupo (0 = sem mínimo obrigatório)
 }
 
@@ -932,6 +935,9 @@ function resolveShiftByWeeklyHours(
 
   // Faixa de 42h (ou valores intermediários ex: 41h..43h)
   if (saturdayIsOff) {
+    if (grpCfg.deletedTiers?.includes('saturdayOff42h')) {
+      return grpCfg.shift42h;
+    }
     if (targetHours === 42 && grpCfg.saturdayOff42h) {
       return grpCfg.saturdayOff42h;
     }
@@ -991,11 +997,17 @@ export function resolveShiftForEmployeeInWeek(
   // 1. Horário individual explícito (custom_shift ou custom com batidas preenchidas)
   const cs = emp.customShift;
   if (emp.workloadSource === 'custom_shift' && cs?.workStart && cs?.workEnd) {
+    const grpCfg = groupConfigs.find((g) => g.id === emp.group);
+    const satOffDeleted = grpCfg?.deletedTiers?.includes('saturdayOff42h');
     const isSatOff = offDay === 6 || emp.offMode === 'mon_fri';
     const effBreakStart =
-      isSatOff && cs.saturdayOffBreakStart ? cs.saturdayOffBreakStart : cs.breakStart || '12:00';
+      isSatOff && !satOffDeleted && cs.saturdayOffBreakStart
+        ? cs.saturdayOffBreakStart
+        : cs.breakStart || '12:00';
     const effBreakEnd =
-      isSatOff && cs.saturdayOffBreakEnd ? cs.saturdayOffBreakEnd : cs.breakEnd || '13:00';
+      isSatOff && !satOffDeleted && cs.saturdayOffBreakEnd
+        ? cs.saturdayOffBreakEnd
+        : cs.breakEnd || '13:00';
     return computeShiftLabels({
       workStart: cs.workStart,
       breakStart: effBreakStart,
