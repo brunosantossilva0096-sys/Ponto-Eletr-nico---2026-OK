@@ -639,7 +639,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     const first = new Date(selectedYear, selectedMonth, 1);
     const last = new Date(selectedYear, selectedMonth + 1, 0);
     const startDow = first.getDay();
-    const leadingEmpty = startDow; // Domingo = 0
+    const leadingEmpty = startDow === 0 ? 6 : startDow - 1; // Segunda = 0, Domingo = último dia
     const cells: Array<{ day: number | null; iso: string | null; dow: number }> = [];
     for (let i = 0; i < leadingEmpty; i++) {
       cells.push({ day: null, iso: null, dow: i });
@@ -1815,7 +1815,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
               </div>
 
               <div className="grid grid-cols-7 gap-1.5 text-center">
-                {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((d) => (
+                {['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map((d) => (
                   <div
                     key={d}
                     className={`text-[11px] font-bold py-1 ${
