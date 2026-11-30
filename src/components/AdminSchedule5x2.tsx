@@ -333,6 +333,9 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
   const [newRuleMaxOff, setNewRuleMaxOff] = useState<number>(1);
   const [newRuleDays, setNewRuleDays] = useState<Weekday[]>([]); // vazio = todos Seg-Sáb
   const [newRuleMinPresent, setNewRuleMinPresent] = useState<number>(1);
+  const [selectedGroupShiftTiers, setSelectedGroupShiftTiers] = useState<
+    Array<'shift42h' | 'shift44h' | 'shift40h' | 'saturdayOff42h'>
+  >([]);
 
   useEffect(() => {
     if (!dbLoaded && effectiveCompanyId) return;
@@ -1096,6 +1099,49 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     setGroupConfigs((prev) =>
       prev.map((gc) => (gc.id === groupId ? { ...gc, minDailyPresent: Math.max(0, minVal) } : gc))
     );
+  };
+
+  const toggleGroupShiftTierSelection = (
+    tier: 'shift42h' | 'shift44h' | 'shift40h' | 'saturdayOff42h'
+  ) => {
+    setSelectedGroupShiftTiers((prev) =>
+      prev.includes(tier) ? prev.filter((t) => t !== tier) : [...prev, tier]
+    );
+  };
+
+  const handleDeleteGroupShifts = (
+    groupId: GroupId,
+    tiers: Array<'shift42h' | 'shift44h' | 'shift40h' | 'saturdayOff42h'>
+  ) => {
+    if (tiers.length === 0) return;
+    if (
+      !confirm(
+        `Deseja deletar (limpar) ${tiers.length === 1 ? 'este horário' : `os ${tiers.length} horários selecionados`} do Grupo ${groupId}?`
+      )
+    ) {
+      return;
+    }
+    setGroupConfigs((prev) => {
+      const exists = prev.some((g) => g.id === groupId);
+      const baseList = exists ? prev : [...prev, createDefaultGroupConfig(groupId)];
+      return baseList.map((gc) => {
+        if (gc.id !== groupId) return gc;
+        const next = { ...gc };
+        for (const tier of tiers) {
+          next[tier] = computeShiftLabels({
+            workStart: '',
+            breakStart: '',
+            breakEnd: '',
+            workEnd: '',
+            saturdayStart: '',
+            saturdayEnd: '',
+            weeklyHours: tier === 'shift44h' ? 44 : tier === 'shift40h' ? 40 : 42,
+          });
+        }
+        return next;
+      });
+    });
+    setSelectedGroupShiftTiers((prev) => prev.filter((t) => !tiers.includes(t)));
   };
 
   // Gerenciamento de Perfis de Turno
@@ -3298,7 +3344,24 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                   Crie ou renomeie grupos livremente e defina os horários de Seg–Sex, Sábado e cobertura mínima de cada grupo.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={effectiveCompanyId}
+                  onChange={(e) => {
+                    setSelectedCompanyId(e.target.value);
+                    setSelectedGroupShiftTiers([]);
+                  }}
+                  disabled={Boolean(loggedAdmin.company_id)}
+                  title="Selecionar empresa"
+                  className="px-3 py-1.5 rounded-lg border border-industrial-border bg-industrial-bg text-xs font-semibold outline-none focus:border-cyber-emerald disabled:opacity-75 disabled:cursor-not-allowed"
+                >
+                  {!loggedAdmin.company_id && <option value="">Todas as Empresas</option>}
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
                 <input
                   type="text"
                   placeholder="Novo grupo (ex: C, RECEPÇÃO)"
@@ -3389,9 +3452,40 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
             {/* Editor de Horários do Grupo Selecionado */}
             <div className="p-4 rounded-xl bg-industrial-bg border border-industrial-border space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="font-bold text-sm text-industrial-text">
-                  Horários do Grupo {selectedGroupForHours}
-                </h4>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="font-bold text-sm text-industrial-text">
+                    Horários do Grupo {selectedGroupForHours}
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allTiers: Array<'shift42h' | 'saturdayOff42h' | 'shift44h' | 'shift40h'> = [
+                        'shift42h',
+                        'saturdayOff42h',
+                        'shift44h',
+                        'shift40h',
+                      ];
+                      setSelectedGroupShiftTiers((prev) =>
+                        prev.length === allTiers.length ? [] : allTiers
+                      );
+                    }}
+                    className="px-2.5 py-1 rounded-lg border border-industrial-border bg-white text-[11px] font-semibold text-industrial-text hover:border-cyber-emerald"
+                  >
+                    {selectedGroupShiftTiers.length === 4 ? 'Desmarcar todos' : 'Selecionar todos'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedGroupShiftTiers.length === 0}
+                    onClick={() =>
+                      handleDeleteGroupShifts(selectedGroupForHours, selectedGroupShiftTiers)
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-bold hover:bg-red-700 disabled:opacity-40 flex items-center gap-1"
+                    title="Deletar (limpar) os horários selecionados deste grupo"
+                  >
+                    <Trash2 size={12} /> Deletar selecionados
+                    {selectedGroupShiftTiers.length > 0 ? ` (${selectedGroupShiftTiers.length})` : ''}
+                  </button>
+                </div>
                 <div className="flex items-center gap-2 text-xs">
                   <span className="text-industrial-muted font-medium">Mínimo de presentes por dia neste grupo:</span>
                   <input
@@ -3419,13 +3513,37 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                   (selectedGroupConfig[key] as ShiftTemplate) ||
                   createDefaultGroupConfig(selectedGroupForHours).shift42h;
                 const hideSat = key === 'saturdayOff42h' || key === 'shift40h';
+                const isSelected = selectedGroupShiftTiers.includes(key);
                 return (
-                  <div key={key} className="bg-white p-3.5 rounded-xl border border-industrial-border space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-industrial-text">{title}</span>
-                      <span className="text-[11px] text-emerald-700 font-semibold">
-                        Seg–Sex: {st.dailyHoursLabel}/dia {!hideSat && `• Sáb: ${st.saturdayHoursLabel}`}
-                      </span>
+                  <div
+                    key={key}
+                    className={`bg-white p-3.5 rounded-xl border space-y-2 transition-colors ${
+                      isSelected ? 'border-red-400 ring-1 ring-red-200' : 'border-industrial-border'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleGroupShiftTierSelection(key)}
+                          className="w-4 h-4 accent-red-600 cursor-pointer"
+                        />
+                        <span className="text-xs font-bold text-industrial-text">{title}</span>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-emerald-700 font-semibold">
+                          Seg–Sex: {st.dailyHoursLabel}/dia {!hideSat && `• Sáb: ${st.saturdayHoursLabel}`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteGroupShifts(selectedGroupForHours, [key])}
+                          className="p-1 rounded text-industrial-muted hover:text-red-600 hover:bg-red-50 transition-colors"
+                          title="Deletar (limpar) este horário do grupo"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 text-xs">
                       <div>
