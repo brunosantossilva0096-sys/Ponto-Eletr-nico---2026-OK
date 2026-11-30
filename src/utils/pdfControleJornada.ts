@@ -49,6 +49,8 @@ export interface ExportControleJornadaParams {
   monthLabel: string;
   year: number;
   dailyAlertHours?: number; // padrão 10h
+  periodStart?: string; // YYYY-MM-DD opcional
+  periodEnd?: string;   // YYYY-MM-DD opcional
 }
 
 /**
@@ -64,8 +66,28 @@ export function exportControleJornadaPDF({
   monthLabel,
   year,
   dailyAlertHours = 10,
+  periodStart,
+  periodEnd,
 }: ExportControleJornadaParams): void {
   if (!solverResult.success || employees.length === 0) return;
+
+  // Filtra apenas semanas que tocam o período selecionado [periodStart .. periodEnd]
+  const matchingWeekIndices = solverResult.weeks
+    .map((week, wIdx) => ({ week, wIdx }))
+    .filter(({ week }) => {
+      const weekDates = Object.values(week.datesByDow).filter(Boolean).sort();
+      const firstIso = weekDates[0] || '';
+      const lastIso = weekDates[weekDates.length - 1] || '';
+      if (periodStart && lastIso < periodStart) return false;
+      if (periodEnd && firstIso > periodEnd) return false;
+      return true;
+    })
+    .map(({ wIdx }) => wIdx);
+
+  if (matchingWeekIndices.length === 0) {
+    alert('Nenhuma semana da escala encontrada dentro do período selecionado.');
+    return;
+  }
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = 210;
@@ -75,7 +97,7 @@ export function exportControleJornadaPDF({
 
   let y = 10;
 
-  for (let wIdx = 0; wIdx < solverResult.weeks.length; wIdx++) {
+  for (const wIdx of matchingWeekIndices) {
     const week = solverResult.weeks[wIdx];
     const assign = solverResult.assignments[wIdx];
 

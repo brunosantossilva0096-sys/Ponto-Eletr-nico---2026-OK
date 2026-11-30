@@ -276,6 +276,12 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
   const [cloudSyncStatus, setCloudSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [cloudReadyToSave, setCloudReadyToSave] = useState<boolean>(false);
 
+  // Modal de filtro de período para PDF Controle de Jornada
+  const [showPdfPeriodModal, setShowPdfPeriodModal] = useState<boolean>(false);
+  const [pdfStartDate, setPdfStartDate] = useState<string>('');
+  const [pdfEndDate, setPdfEndDate] = useState<string>('');
+  const [pdfEmployeeId, setPdfEmployeeId] = useState<string>('ALL');
+
   // Integração global da Escala 5x2 com as demais abas
   const [useInOtherTabs, setUseInOtherTabs] = useState<boolean>(
     () => loadCompanyRules(effectiveCompanyId).useSchedule5x2InReportsAndTimeBank
@@ -1358,17 +1364,34 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     handlePrintWeek(idx >= 0 ? idx : 0);
   };
 
+  const openPdfPeriodModal = () => {
+    const firstIso = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}-01`;
+    const lastDay = new Date(selectedYear, selectedMonth + 1, 0).getDate();
+    const lastIso = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+    setPdfStartDate(startFromDate || firstIso);
+    setPdfEndDate(lastIso);
+    setPdfEmployeeId('ALL');
+    setShowPdfPeriodModal(true);
+  };
+
   const handleExportControlePDF = () => {
+    const targetEmps =
+      pdfEmployeeId === 'ALL'
+        ? activeEmployeesForMonth
+        : activeEmployeesForMonth.filter((e) => e.id === pdfEmployeeId);
     exportControleJornadaPDF({
       solverResult,
-      employees: activeEmployeesForMonth,
+      employees: targetEmps,
       policy,
       solverOptions,
       companyName: activeCompany ? activeCompany.name : 'Geral',
       monthLabel: MONTH_NAMES[selectedMonth],
       year: selectedYear,
       dailyAlertHours: 10,
+      periodStart: pdfStartDate || undefined,
+      periodEnd: pdfEndDate || undefined,
     });
+    setShowPdfPeriodModal(false);
   };
 
   const handleExportPDF = () => {
@@ -1723,10 +1746,10 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                 </button>
                 <button
                   type="button"
-                  onClick={handleExportControlePDF}
+                  onClick={openPdfPeriodModal}
                   disabled={!solverResult.success}
                   className="px-3.5 py-2 rounded-xl bg-cyber-emerald text-white text-xs font-bold hover:bg-opacity-90 transition-all flex items-center gap-1.5 disabled:opacity-40"
-                  title="Exportar Controle de Jornada individual por semana (Modelo ULTRALAB, Domingo a Sábado)"
+                  title="Escolher período e gerar PDF Controle de Jornada"
                 >
                   <Download size={14} /> PDF Controle de Jornada
                 </button>
@@ -3899,6 +3922,119 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Filtro de Período para PDF Controle de Jornada */}
+      {showPdfPeriodModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-industrial-border w-full max-w-md overflow-hidden animate-fade-in">
+            <div className="p-4 border-b border-industrial-border bg-industrial-bg flex items-center justify-between">
+              <h3 className="font-bold text-sm text-industrial-text flex items-center gap-2">
+                <Download size={16} className="text-cyber-emerald" />
+                Gerar PDF — Controle de Jornada
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowPdfPeriodModal(false)}
+                className="text-industrial-muted hover:text-industrial-text text-sm font-bold px-2"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
+                    Data Inicial
+                  </label>
+                  <input
+                    type="date"
+                    value={pdfStartDate}
+                    onChange={(e) => setPdfStartDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-industrial-bg font-semibold outline-none focus:border-cyber-emerald"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
+                    Data Final
+                  </label>
+                  <input
+                    type="date"
+                    value={pdfEndDate}
+                    onChange={(e) => setPdfEndDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-industrial-bg font-semibold outline-none focus:border-cyber-emerald"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstIso = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}-01`;
+                    const lastDay = new Date(selectedYear, selectedMonth + 1, 0).getDate();
+                    const lastIso = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+                    setPdfStartDate(firstIso);
+                    setPdfEndDate(lastIso);
+                  }}
+                  className="px-2.5 py-1 rounded-md border border-industrial-border bg-white hover:border-cyber-emerald font-semibold"
+                >
+                  Mês inteiro
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const today = new Date();
+                    const dow = today.getDay();
+                    const monOffset = dow === 0 ? -6 : 1 - dow;
+                    const mon = new Date(today.getFullYear(), today.getMonth(), today.getDate() + monOffset);
+                    const sat = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 5);
+                    setPdfStartDate(toLocalDateStr(mon));
+                    setPdfEndDate(toLocalDateStr(sat));
+                  }}
+                  className="px-2.5 py-1 rounded-md border border-industrial-border bg-white hover:border-cyber-emerald font-semibold"
+                >
+                  Semana atual
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
+                  Colaborador
+                </label>
+                <select
+                  value={pdfEmployeeId}
+                  onChange={(e) => setPdfEmployeeId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-industrial-bg font-semibold outline-none focus:border-cyber-emerald"
+                >
+                  <option value="ALL">Todos os colaboradores ativos ({activeEmployeesForMonth.length})</option>
+                  {activeEmployeesForMonth.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.name} (Grupo {emp.group})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPdfPeriodModal(false)}
+                  className="px-4 py-2 rounded-xl border border-industrial-border font-semibold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportControlePDF}
+                  className="px-5 py-2 rounded-xl bg-cyber-emerald text-white font-bold flex items-center gap-1.5 hover:bg-opacity-90"
+                >
+                  <Download size={14} /> Gerar PDF
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
