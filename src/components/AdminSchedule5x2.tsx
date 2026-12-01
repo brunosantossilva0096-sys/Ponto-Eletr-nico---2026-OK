@@ -437,7 +437,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
   }, [vacations, selectedYear, selectedMonth]);
 
   const activeEmployeesForMonth = useMemo(
-    () => employees.filter((e) => !vacationEmployeeIdsForMonth.has(e.id)),
+    () => employees.filter((e) => !e.disabled && !vacationEmployeeIdsForMonth.has(e.id)),
     [employees, vacationEmployeeIdsForMonth]
   );
 
@@ -2474,6 +2474,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                 <thead>
                   <tr className="border-b border-industrial-border text-industrial-muted bg-industrial-bg">
                     <th className="text-left py-2.5 px-3 font-semibold">Colaborador</th>
+                    <th className="text-center py-2.5 px-2 font-semibold">Escala 5x2</th>
                     <th className="text-center py-2.5 px-2 font-semibold">Grupo</th>
                     <th className="text-center py-2.5 px-2 font-semibold">Modo</th>
                     <th className="text-center py-2.5 px-2 font-semibold">Carga Horária</th>
@@ -2506,7 +2507,12 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                           : 'policy';
                       const grpCfg = groupConfigs.find((gc) => gc.id === emp.group);
                       return (
-                        <tr key={emp.id} className="hover:bg-slate-50/70">
+                        <tr
+                          key={emp.id}
+                          className={`hover:bg-slate-50/70 transition-opacity ${
+                            emp.disabled ? 'opacity-55 bg-slate-50/80' : ''
+                          }`}
+                        >
                           <td className="py-2 px-3">
                             <input
                               type="text"
@@ -2519,6 +2525,30 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                               }}
                               className="w-32 px-1.5 py-1 rounded border border-transparent hover:border-industrial-border focus:border-cyber-emerald bg-transparent focus:bg-white font-bold text-industrial-text outline-none"
                             />
+                          </td>
+                          <td className="py-2 px-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEmployees((prev) =>
+                                  prev.map((it) =>
+                                    it.id === emp.id ? { ...it, disabled: !it.disabled } : it
+                                  )
+                                )
+                              }
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
+                                emp.disabled
+                                  ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                              }`}
+                              title={
+                                emp.disabled
+                                  ? 'Clique para reativar na escala 5x2'
+                                  : 'Clique para desativar na escala 5x2'
+                              }
+                            >
+                              {emp.disabled ? 'Desativado' : 'Ativo'}
+                            </button>
                           </td>
                           <td className="py-2 px-2 text-center">
                             <select

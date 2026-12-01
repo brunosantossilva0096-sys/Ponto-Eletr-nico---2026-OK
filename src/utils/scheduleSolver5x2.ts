@@ -82,6 +82,7 @@ export interface ScheduleEmployeeConfig {
   id: string;
   name: string;
   group: GroupId;
+  disabled?: boolean; // Desativado apenas na escala 5x2 (não entra no cálculo nem nas impressões)
   offMode?: EmployeeOffMode; // '5x2' (padrão), 'mon_fri' (Seg-Sex fixo, Sáb+Dom folga), '6x1' (Seg-Sáb sem folga útil)
   allowedDays: Weekday[];
   alternateDays: boolean;

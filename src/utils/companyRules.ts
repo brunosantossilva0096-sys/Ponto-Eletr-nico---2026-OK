@@ -224,7 +224,7 @@ function getCachedMonthSchedule(
       .filter((v) => v.year === year && v.month === monthIndex0)
       .map((v) => v.employeeId)
   );
-  const activeEmps = cfg.employees.filter((e) => !vacationIds.has(e.id));
+  const activeEmps = cfg.employees.filter((e) => !e.disabled && !vacationIds.has(e.id));
   const activeIds = new Set(activeEmps.map((e) => e.id));
   const activeRules = cfg.rules
     .map((r) => ({
@@ -319,7 +319,7 @@ export function resolveEmployeeDayFrom5x2(
     return false;
   });
 
-  if (!schedEmp) return null;
+  if (!schedEmp || schedEmp.disabled) return null;
 
   const [yStr, mStr, dStr] = dateStr.split('-');
   const year = Number(yStr);
