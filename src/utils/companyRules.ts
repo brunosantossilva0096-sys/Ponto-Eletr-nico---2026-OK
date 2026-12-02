@@ -44,6 +44,9 @@ export interface EmployeeVacation {
   year: number;
 }
 
+export type InternalHalfOffType = 'morning' | 'afternoon' | 'full' | 'work';
+export type InternalHalfOffMap = Record<string, Record<string, Record<number, InternalHalfOffType>>>;
+
 export interface StoredSchedule5x2Config {
   employees: ScheduleEmployeeConfig[];
   rules: CollectiveRule[];
@@ -54,6 +57,7 @@ export interface StoredSchedule5x2Config {
   shiftProfiles?: CustomShiftProfile[];
   manualOverrides?: ManualWeekOverrides;
   vacations?: EmployeeVacation[];
+  internalHalfOffs?: InternalHalfOffMap;
   updatedAt?: string;
 }
 

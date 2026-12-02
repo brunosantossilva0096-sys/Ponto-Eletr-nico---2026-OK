@@ -62,6 +62,8 @@ import {
   EmployeeVacation,
   extractCloudSchedule5x2FromEmployees,
   getCompanyScheduleStorageKey,
+  InternalHalfOffMap,
+  InternalHalfOffType,
   isEmployeeInactive,
   loadCompanyRules,
   saveCloudSchedule5x2,
@@ -187,6 +189,7 @@ function loadStoredConfig(companyId: string, dbEmpsForCompany?: Employee[]): Sto
               : DEFAULT_SHIFT_PROFILES,
           manualOverrides: parsed.manualOverrides || {},
           vacations: Array.isArray(parsed.vacations) ? parsed.vacations : [],
+          internalHalfOffs: parsed.internalHalfOffs || {},
         };
       }
     }
@@ -336,6 +339,10 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
   const [selectedGroupShiftTiers, setSelectedGroupShiftTiers] = useState<
     Array<'shift42h' | 'shift44h' | 'shift40h' | 'saturdayOff42h'>
   >([]);
+  const [scheduleMode, setScheduleMode] = useState<'normal' | 'interna'>('normal');
+  const [internalHalfOffs, setInternalHalfOffs] = useState<InternalHalfOffMap>(
+    initial.internalHalfOffs || {}
+  );
 
   useEffect(() => {
     if (!dbLoaded && effectiveCompanyId) return;
@@ -361,6 +368,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
             : DEFAULT_SHIFT_PROFILES,
         manualOverrides: cloudCfg.manualOverrides || {},
         vacations: Array.isArray(cloudCfg.vacations) ? cloudCfg.vacations : [],
+        internalHalfOffs: cloudCfg.internalHalfOffs || {},
       };
       setCloudSyncStatus('saved');
     } else {
@@ -377,6 +385,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     setShiftProfiles(cfg.shiftProfiles || DEFAULT_SHIFT_PROFILES);
     setManualOverrides(cfg.manualOverrides || {});
     setVacations(cfg.vacations || []);
+    setInternalHalfOffs(cfg.internalHalfOffs || {});
     setVacEmpId(cfg.employees[0]?.id || '');
     setIndRuleEmpId(cfg.employees[0]?.id || '');
     setSelectedGroupForHours((cfg.groups && cfg.groups[0]) || 'A');
@@ -400,6 +409,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       shiftProfiles,
       manualOverrides,
       vacations,
+      internalHalfOffs,
     };
     try {
       localStorage.setItem(getCompanyScheduleStorageKey(effectiveCompanyId), JSON.stringify(toStore));
@@ -416,7 +426,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     }, 800);
 
     return () => clearTimeout(timer);
-  }, [effectiveCompanyId, employees, rules, shift, policy, groups, groupConfigs, shiftProfiles, manualOverrides, vacations, dbLoaded, cloudReadyToSave]);
+  }, [effectiveCompanyId, employees, rules, shift, policy, groups, groupConfigs, shiftProfiles, manualOverrides, vacations, internalHalfOffs, dbLoaded, cloudReadyToSave]);
 
   const handleToggleUseInOtherTabs = (checked: boolean) => {
     setUseInOtherTabs(checked);
@@ -510,6 +520,66 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
 
   const handleClearMonthManualOverrides = () => {
     setManualOverrides((prev) => {
+      const next = { ...prev };
+      solverResult.weeks.forEach((w) => {
+        delete next[w.weekKey];
+      });
+      return next;
+    });
+  };
+
+  const handleCycleInternalCell = (
+    weekKey: string,
+    empId: string,
+    clickedDay: Weekday,
+    baseIsOff: boolean
+  ) => {
+    setInternalHalfOffs((prev) => {
+      const next: InternalHalfOffMap = { ...prev };
+      const weekMap = { ...(next[weekKey] || {}) };
+      const empMap = { ...(weekMap[empId] || {}) };
+      const current: InternalHalfOffType | undefined = empMap[clickedDay];
+
+      if (!current) {
+        empMap[clickedDay] = 'morning';
+      } else if (current === 'morning') {
+        empMap[clickedDay] = 'afternoon';
+      } else if (current === 'afternoon') {
+        empMap[clickedDay] = 'full';
+      } else if (current === 'full') {
+        if (baseIsOff) {
+          empMap[clickedDay] = 'work';
+        } else {
+          delete empMap[clickedDay];
+        }
+      } else {
+        delete empMap[clickedDay];
+      }
+
+      if (Object.keys(empMap).length === 0) {
+        delete weekMap[empId];
+      } else {
+        weekMap[empId] = empMap;
+      }
+
+      if (Object.keys(weekMap).length === 0) {
+        delete next[weekKey];
+      } else {
+        next[weekKey] = weekMap;
+      }
+      return next;
+    });
+  };
+
+  const handleResetInternalMonth = () => {
+    if (
+      !confirm(
+        'Deseja resetar os ajustes de meia folga da Escala Interna neste mês e espelhar novamente a Escala Normal?'
+      )
+    ) {
+      return;
+    }
+    setInternalHalfOffs((prev) => {
       const next = { ...prev };
       solverResult.weeks.forEach((w) => {
         delete next[w.weekKey];
@@ -1657,6 +1727,54 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       {/* SUB-ABA 1: ESCALA MENSAL */}
       {subTab === 'schedule' && (
         <div className="space-y-6">
+          {/* Seletor de Modo: Escala Normal vs Escala Interna (Meia Folga Manhã / Tarde) */}
+          <div className="bg-white p-4 rounded-2xl shadow-sm border border-industrial-border flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-bold text-industrial-muted">Tipo de Escala:</span>
+              <div className="inline-flex bg-industrial-bg p-1 rounded-xl border border-industrial-border gap-1">
+                <button
+                  type="button"
+                  onClick={() => setScheduleMode('normal')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                    scheduleMode === 'normal'
+                      ? 'bg-cyber-emerald text-white shadow-sm'
+                      : 'text-industrial-muted hover:text-industrial-text'
+                  }`}
+                >
+                  Escala Normal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScheduleMode('interna')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                    scheduleMode === 'interna'
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-industrial-muted hover:text-industrial-text'
+                  }`}
+                >
+                  Escala Interna (Meia Folga Manhã / Tarde)
+                </button>
+              </div>
+            </div>
+            {scheduleMode === 'interna' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-lg">
+                  Duplicada da Escala Normal • Clique em qualquer dia para alternar:{' '}
+                  <strong>½ Folga Manhã</strong> → <strong>½ Folga Tarde</strong> →{' '}
+                  <strong>Folga Inteira</strong> → <strong>Normal</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleResetInternalMonth}
+                  className="px-2.5 py-1 rounded-lg border border-indigo-200 bg-white text-[11px] font-bold text-indigo-700 hover:bg-indigo-50 flex items-center gap-1"
+                  title="Copiar novamente a Escala Normal para a Escala Interna neste mês"
+                >
+                  <RotateCcw size={12} /> Copiar da Normal
+                </button>
+              </div>
+            )}
+          </div>
+
           <div className="bg-white p-4 rounded-2xl shadow-sm border border-industrial-border space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3 flex-wrap">
@@ -2220,17 +2338,44 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                     </div>
                                   </td>
                                   {ALL_WEEKDAYS.map((d) => {
-                                    const isOff = offDay === d;
+                                    const baseIsOff = offDay === d;
+                                    const internalOverride =
+                                      scheduleMode === 'interna'
+                                        ? internalHalfOffs[week.weekKey]?.[emp.id]?.[d]
+                                        : undefined;
+                                    const isOff =
+                                      internalOverride === 'full'
+                                        ? true
+                                        : internalOverride === 'work' ||
+                                          internalOverride === 'morning' ||
+                                          internalOverride === 'afternoon'
+                                        ? false
+                                        : baseIsOff;
                                     const iso = week.datesByDow[d];
-                                    const covTag = !isOff
-                                      ? getDayCoverageTag(emp, d, assign, activeEmployeesForMonth)
-                                      : null;
+                                    const covTag =
+                                      !isOff && !internalOverride
+                                        ? getDayCoverageTag(emp, d, assign, activeEmployeesForMonth)
+                                        : null;
+                                    const afternoonLabel =
+                                      empShift.breakEnd && empShift.breakEnd !== '-'
+                                        ? `${empShift.breakEnd}–${empShift.workEnd}`
+                                        : empShift.workEnd;
+                                    const morningLabel =
+                                      empShift.breakStart && empShift.breakStart !== '-'
+                                        ? `${empShift.workStart}–${empShift.breakStart}`
+                                        : empShift.workStart;
                                     return (
                                       <td
                                         key={d}
-                                        onClick={() => handleToggleCellManualOff(week.weekKey, emp.id, d)}
+                                        onClick={() =>
+                                          scheduleMode === 'interna'
+                                            ? handleCycleInternalCell(week.weekKey, emp.id, d, baseIsOff)
+                                            : handleToggleCellManualOff(week.weekKey, emp.id, d)
+                                        }
                                         title={
-                                          isOff && isManual
+                                          scheduleMode === 'interna'
+                                            ? `Escala Interna: clique para alternar (½ Folga Manhã → ½ Folga Tarde → Folga Inteira → Normal)`
+                                            : isOff && isManual
                                             ? 'Clique para remover folga manual e voltar ao automático'
                                             : `Clique para definir FOLGA manual de ${emp.name} nesta ${WEEKDAY_LABELS[d]} | Intervalo: ${empShift.breakStart}–${empShift.breakEnd}`
                                         }
@@ -2242,15 +2387,31 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                             : ''
                                         }`}
                                       >
-                                        {isOff ? (
+                                        {internalOverride === 'morning' ? (
+                                          <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-sky-100 text-sky-800 border border-sky-300 font-bold text-[10px] leading-tight">
+                                            <span>½ FOLGA MANHÃ</span>
+                                            <span className="text-[9px] font-semibold text-sky-700">
+                                              Trab: {afternoonLabel}
+                                            </span>
+                                          </span>
+                                        ) : internalOverride === 'afternoon' ? (
+                                          <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-purple-100 text-purple-800 border border-purple-300 font-bold text-[10px] leading-tight">
+                                            <span>½ FOLGA TARDE</span>
+                                            <span className="text-[9px] font-semibold text-purple-700">
+                                              Trab: {morningLabel}
+                                            </span>
+                                          </span>
+                                        ) : isOff ? (
                                           <span
                                             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold text-[11px] border ${
-                                              isManual
+                                              internalOverride === 'full'
+                                                ? 'bg-indigo-100 text-indigo-800 border-indigo-300'
+                                                : isManual
                                                 ? 'bg-blue-100 text-blue-800 border-blue-300'
                                                 : 'bg-emerald-100 text-emerald-800 border-emerald-300'
                                             }`}
                                           >
-                                            {isManual && <Lock size={10} />} FOLGA
+                                            {(isManual || internalOverride === 'full') && <Lock size={10} />} FOLGA
                                           </span>
                                         ) : covTag ? (
                                           <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-red-100 text-red-700 border border-red-300 font-bold text-[11px] leading-tight">
@@ -2267,43 +2428,86 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                       </td>
                                     );
                                   })}
-                                  <td
-                                    onClick={() => handleToggleCellManualOff(week.weekKey, emp.id, 6)}
-                                    title="Clique para fixar/alternar folga manual no Sábado nesta semana"
-                                    className={`py-2 px-1.5 text-center cursor-pointer select-none ${
-                                      isSelectedStartDay(week.datesByDow[6])
-                                        ? 'bg-emerald-50/70'
-                                        : isDayBeforeStart(week.datesByDow[6])
-                                        ? 'opacity-35'
-                                        : ''
-                                    }`}
-                                  >
-                                    {satOff ? (
-                                      <span
-                                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold text-[11px] border ${
-                                          isManual && offDay === 6
-                                            ? 'bg-blue-100 text-blue-800 border-blue-300'
-                                            : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                  {(() => {
+                                    const satInternal =
+                                      scheduleMode === 'interna'
+                                        ? internalHalfOffs[week.weekKey]?.[emp.id]?.[6]
+                                        : undefined;
+                                    const effectiveSatOff =
+                                      satInternal === 'full'
+                                        ? true
+                                        : satInternal === 'work' ||
+                                          satInternal === 'morning' ||
+                                          satInternal === 'afternoon'
+                                        ? false
+                                        : satOff;
+                                    return (
+                                      <td
+                                        onClick={() =>
+                                          scheduleMode === 'interna'
+                                            ? handleCycleInternalCell(week.weekKey, emp.id, 6, satOff)
+                                            : handleToggleCellManualOff(week.weekKey, emp.id, 6)
+                                        }
+                                        title={
+                                          scheduleMode === 'interna'
+                                            ? 'Escala Interna: clique para alternar (½ Folga Manhã → ½ Folga Tarde → Folga Inteira → Normal)'
+                                            : 'Clique para fixar/alternar folga manual no Sábado nesta semana'
+                                        }
+                                        className={`py-2 px-1.5 text-center cursor-pointer select-none ${
+                                          isSelectedStartDay(week.datesByDow[6])
+                                            ? 'bg-emerald-50/70'
+                                            : isDayBeforeStart(week.datesByDow[6])
+                                            ? 'opacity-35'
+                                            : ''
                                         }`}
                                       >
-                                        {isManual && offDay === 6 && <Lock size={10} />} FOLGA
-                                      </span>
-                                    ) : (() => {
-                                      const satTag = getDayCoverageTag(emp, 6, assign, activeEmployeesForMonth);
-                                      return satTag ? (
-                                        <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-red-100 text-red-700 border border-red-300 font-bold text-[11px] leading-tight">
-                                          <span>{empShift.saturdayStart}–{empShift.saturdayEnd}</span>
-                                          <span className="text-[9px] font-black tracking-wider text-red-800">
-                                            {satTag.label}
+                                        {satInternal === 'morning' ? (
+                                          <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-sky-100 text-sky-800 border border-sky-300 font-bold text-[10px] leading-tight">
+                                            <span>½ FOLGA MANHÃ</span>
+                                            <span className="text-[9px] font-semibold text-sky-700">
+                                              Trab: Tarde
+                                            </span>
                                           </span>
-                                        </span>
-                                      ) : (
-                                        <span className="inline-block px-2 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-800 font-medium text-[11px] transition-colors">
-                                          {empShift.saturdayStart}–{empShift.saturdayEnd}
-                                        </span>
-                                      );
-                                    })()}
-                                  </td>
+                                        ) : satInternal === 'afternoon' ? (
+                                          <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-purple-100 text-purple-800 border border-purple-300 font-bold text-[10px] leading-tight">
+                                            <span>½ FOLGA TARDE</span>
+                                            <span className="text-[9px] font-semibold text-purple-700">
+                                              Trab: {empShift.saturdayStart}–{empShift.saturdayEnd}
+                                            </span>
+                                          </span>
+                                        ) : effectiveSatOff ? (
+                                          <span
+                                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold text-[11px] border ${
+                                              satInternal === 'full'
+                                                ? 'bg-indigo-100 text-indigo-800 border-indigo-300'
+                                                : isManual && offDay === 6
+                                                ? 'bg-blue-100 text-blue-800 border-blue-300'
+                                                : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                            }`}
+                                          >
+                                            {((isManual && offDay === 6) || satInternal === 'full') && (
+                                              <Lock size={10} />
+                                            )}{' '}
+                                            FOLGA
+                                          </span>
+                                        ) : (() => {
+                                          const satTag = getDayCoverageTag(emp, 6, assign, activeEmployeesForMonth);
+                                          return satTag ? (
+                                            <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-red-100 text-red-700 border border-red-300 font-bold text-[11px] leading-tight">
+                                              <span>{empShift.saturdayStart}–{empShift.saturdayEnd}</span>
+                                              <span className="text-[9px] font-black tracking-wider text-red-800">
+                                                {satTag.label}
+                                              </span>
+                                            </span>
+                                          ) : (
+                                            <span className="inline-block px-2 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-800 font-medium text-[11px] transition-colors">
+                                              {empShift.saturdayStart}–{empShift.saturdayEnd}
+                                            </span>
+                                          );
+                                        })()}
+                                      </td>
+                                    );
+                                  })()}
                                   <td
                                     className={`py-2 px-1.5 text-center ${
                                       isSelectedStartDay(week.datesByDow[0])
