@@ -1487,6 +1487,8 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       solverOptions,
       companyName: activeCompany ? activeCompany.name : 'Todas as Empresas',
       companyCnpj: activeCompany?.cnpj,
+      scheduleMode,
+      internalHalfOffs,
     });
   };
 

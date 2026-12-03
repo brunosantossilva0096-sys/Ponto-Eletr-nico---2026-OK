@@ -9,6 +9,7 @@ import {
   WeekAssignment,
   WeekRange,
 } from './scheduleSolver5x2';
+import { InternalHalfOffMap } from './companyRules';
 
 export function printScheduleWeekHtml(params: {
   week: WeekRange;
@@ -19,6 +20,8 @@ export function printScheduleWeekHtml(params: {
   companyName: string;
   companyCnpj?: string;
   titlePrefix?: string;
+  scheduleMode?: 'normal' | 'interna';
+  internalHalfOffs?: InternalHalfOffMap;
 }) {
   const {
     week,
@@ -28,7 +31,9 @@ export function printScheduleWeekHtml(params: {
     solverOptions,
     companyName,
     companyCnpj,
-    titlePrefix = 'Escala 5x2 Vigente',
+    scheduleMode = 'normal',
+    internalHalfOffs,
+    titlePrefix = scheduleMode === 'interna' ? 'Escala Interna 5x2' : 'Escala 5x2 Vigente',
   } = params;
 
   const win = window.open('', '_blank', 'width=1050,height=720');
@@ -55,27 +60,58 @@ export function printScheduleWeekHtml(params: {
         !s.saturdayEnd ||
         s.saturdayStart === s.saturdayEnd;
 
+      const afternoonLabel =
+        s.breakEnd && s.breakEnd !== '-' ? `${s.breakEnd}–${s.workEnd}` : s.workEnd;
+      const morningLabel =
+        s.breakStart && s.breakStart !== '-' ? `${s.workStart}–${s.breakStart}` : s.workStart;
+
       const weekdayCells = ALL_WEEKDAYS.map((d) => {
-        if (offDay === d) {
+        const internalOv =
+          scheduleMode === 'interna'
+            ? internalHalfOffs?.[week.weekKey]?.[emp.id]?.[d]
+            : undefined;
+        if (internalOv === 'morning') {
+          return `<td class="half-morning"><div>½ FOLGA MANHÃ</div><div class="sub">Trab: ${afternoonLabel}</div></td>`;
+        }
+        if (internalOv === 'afternoon') {
+          return `<td class="half-afternoon"><div>½ FOLGA TARDE</div><div class="sub">Trab: ${morningLabel}</div></td>`;
+        }
+        const isOff = internalOv === 'full' ? true : internalOv === 'work' ? false : offDay === d;
+        if (isOff) {
           return `<td class="folga">FOLGA</td>`;
         }
-        const tag = getDayCoverageTag(emp, d, assignment, employees);
+        const tag = !internalOv ? getDayCoverageTag(emp, d, assignment, employees) : null;
         if (tag) {
           return `<td class="cohab"><div>${s.workStart}–${s.workEnd}</div><div class="cohab-tag">${tag.label}</div></td>`;
         }
         return `<td><div>${s.workStart}–${s.workEnd}</div><div class="sub">Int. ${s.breakStart}–${s.breakEnd}</div></td>`;
       }).join('');
 
-      const satTag = !satOff ? getDayCoverageTag(emp, 6, assignment, employees) : null;
-      const satCell = satOff
-        ? `<td class="folga">FOLGA</td>`
-        : satTag
-        ? `<td class="cohab"><div>${s.saturdayStart}–${s.saturdayEnd}</div><div class="cohab-tag">${satTag.label}</div></td>`
-        : `<td><div>${s.saturdayStart}–${s.saturdayEnd}</div>${
-            s.saturdayBreakStart && s.saturdayBreakEnd
-              ? `<div class="sub">Int. ${s.saturdayBreakStart}–${s.saturdayBreakEnd}</div>`
-              : ''
-          }</td>`;
+      const satInternal =
+        scheduleMode === 'interna'
+          ? internalHalfOffs?.[week.weekKey]?.[emp.id]?.[6]
+          : undefined;
+      const effectiveSatOff =
+        satInternal === 'full'
+          ? true
+          : satInternal === 'work' || satInternal === 'morning' || satInternal === 'afternoon'
+          ? false
+          : satOff;
+      const satTag = !effectiveSatOff && !satInternal ? getDayCoverageTag(emp, 6, assignment, employees) : null;
+      const satCell =
+        satInternal === 'morning'
+          ? `<td class="half-morning"><div>½ FOLGA MANHÃ</div><div class="sub">Trab: Tarde</div></td>`
+          : satInternal === 'afternoon'
+          ? `<td class="half-afternoon"><div>½ FOLGA TARDE</div><div class="sub">Trab: ${s.saturdayStart}–${s.saturdayEnd}</div></td>`
+          : effectiveSatOff
+          ? `<td class="folga">FOLGA</td>`
+          : satTag
+          ? `<td class="cohab"><div>${s.saturdayStart}–${s.saturdayEnd}</div><div class="cohab-tag">${satTag.label}</div></td>`
+          : `<td><div>${s.saturdayStart}–${s.saturdayEnd}</div>${
+              s.saturdayBreakStart && s.saturdayBreakEnd
+                ? `<div class="sub">Int. ${s.saturdayBreakStart}–${s.saturdayBreakEnd}</div>`
+                : ''
+            }</td>`;
 
       return `
         <tr>
@@ -113,6 +149,8 @@ export function printScheduleWeekHtml(params: {
     th { background: #1e3a5f; color: #ffffff; font-weight: bold; }
     td.name { text-align: left; font-weight: bold; }
     td.folga { background: #d1fae5; color: #065f46; font-weight: bold; }
+    td.half-morning { background: #e0f2fe; color: #075985; font-weight: bold; }
+    td.half-afternoon { background: #f3e8ff; color: #6b21a8; font-weight: bold; }
     td.dsr { background: #fef3c7; color: #92400e; font-weight: bold; }
     td.cohab { background: #fee2e2; color: #b91c1c; font-weight: bold; }
     .cohab-tag { font-size: 10px; font-weight: 900; color: #991b1b; letter-spacing: 0.5px; margin-top: 2px; }
