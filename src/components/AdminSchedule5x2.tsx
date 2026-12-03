@@ -343,6 +343,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
   const [internalHalfOffs, setInternalHalfOffs] = useState<InternalHalfOffMap>(
     initial.internalHalfOffs || {}
   );
+  const [internalAutoMsg, setInternalAutoMsg] = useState<string>('');
 
   useEffect(() => {
     if (!dbLoaded && effectiveCompanyId) return;
@@ -589,7 +590,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
   };
 
   const handleAutoGenerateInternalMonth = () => {
-    if (!solverResult.success || solverResult.weeks.length === 0) return;
+    if (solverResult.weeks.length === 0) return;
     setInternalHalfOffs((prev) => {
       const next: InternalHalfOffMap = { ...prev };
       // Histórico por colaborador para alternar dias entre semanas
@@ -605,7 +606,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
 
         for (const emp of activeEmployeesForMonth) {
           if (emp.offMode === '6x1') continue;
-          const baseOff = assign.offDayByEmployee[emp.id];
+          const baseOff = assign?.offDayByEmployee?.[emp.id] ?? 0;
           const empMap: Record<number, InternalHalfOffType> = {};
           // Dias elegíveis para meia folga (prioriza dias úteis permitidos do colaborador)
           const eligibleDays = (emp.allowedDays || [1, 2, 3, 4, 5]).filter((d) => d >= 1 && d <= 5);
@@ -646,6 +647,10 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
 
       return next;
     });
+    setInternalAutoMsg(
+      `✓ Gerado automaticamente para ${solverResult.weeks.length} semanas (${activeEmployeesForMonth.length} colaboradores)`
+    );
+    setTimeout(() => setInternalAutoMsg(''), 4000);
   };
 
   const updateEmployeeWorkload = (empId: string, val: string) => {
@@ -1807,7 +1812,17 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                 </button>
                 <button
                   type="button"
-                  onClick={() => setScheduleMode('interna')}
+                  onClick={() => {
+                    setScheduleMode('interna');
+                    const hasAnyForMonth = solverResult.weeks.some(
+                      (w) =>
+                        internalHalfOffs[w.weekKey] &&
+                        Object.keys(internalHalfOffs[w.weekKey]).length > 0
+                    );
+                    if (!hasAnyForMonth && solverResult.weeks.length > 0) {
+                      handleAutoGenerateInternalMonth();
+                    }
+                  }}
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
                     scheduleMode === 'interna'
                       ? 'bg-indigo-600 text-white shadow-sm'
@@ -1828,12 +1843,17 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                 <button
                   type="button"
                   onClick={handleAutoGenerateInternalMonth}
-                  disabled={!solverResult.success}
+                  disabled={solverResult.weeks.length === 0}
                   className="px-3 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold hover:bg-indigo-700 disabled:opacity-40 flex items-center gap-1 shadow-xs"
                   title="Distribuir automaticamente 1 meia folga Manhã + 1 meia folga Tarde por semana sem colisão"
                 >
                   <Sparkles size={12} /> Gerar Automático (½ Folga)
                 </button>
+                {internalAutoMsg && (
+                  <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                    {internalAutoMsg}
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={handleResetInternalMonth}
