@@ -190,6 +190,7 @@ function loadStoredConfig(companyId: string, dbEmpsForCompany?: Employee[]): Sto
           manualOverrides: parsed.manualOverrides || {},
           vacations: Array.isArray(parsed.vacations) ? parsed.vacations : [],
           internalHalfOffs: parsed.internalHalfOffs || {},
+          internalManualOverrides: parsed.internalManualOverrides || {},
         };
       }
     }
@@ -340,10 +341,9 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     Array<'shift42h' | 'shift44h' | 'shift40h' | 'saturdayOff42h'>
   >([]);
   const [scheduleMode, setScheduleMode] = useState<'normal' | 'interna'>('normal');
-  const [internalHalfOffs, setInternalHalfOffs] = useState<InternalHalfOffMap>(
-    initial.internalHalfOffs || {}
+  const [internalManualOverrides, setInternalManualOverrides] = useState<InternalHalfOffMap>(
+    initial.internalManualOverrides || {}
   );
-  const [internalAutoMsg, setInternalAutoMsg] = useState<string>('');
 
   useEffect(() => {
     if (!dbLoaded && effectiveCompanyId) return;
@@ -370,6 +370,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
         manualOverrides: cloudCfg.manualOverrides || {},
         vacations: Array.isArray(cloudCfg.vacations) ? cloudCfg.vacations : [],
         internalHalfOffs: cloudCfg.internalHalfOffs || {},
+        internalManualOverrides: cloudCfg.internalManualOverrides || {},
       };
       setCloudSyncStatus('saved');
     } else {
@@ -386,7 +387,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     setShiftProfiles(cfg.shiftProfiles || DEFAULT_SHIFT_PROFILES);
     setManualOverrides(cfg.manualOverrides || {});
     setVacations(cfg.vacations || []);
-    setInternalHalfOffs(cfg.internalHalfOffs || {});
+    setInternalManualOverrides(cfg.internalManualOverrides || {});
     setVacEmpId(cfg.employees[0]?.id || '');
     setIndRuleEmpId(cfg.employees[0]?.id || '');
     setSelectedGroupForHours((cfg.groups && cfg.groups[0]) || 'A');
@@ -410,7 +411,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       shiftProfiles,
       manualOverrides,
       vacations,
-      internalHalfOffs,
+      internalManualOverrides,
     };
     try {
       localStorage.setItem(getCompanyScheduleStorageKey(effectiveCompanyId), JSON.stringify(toStore));
@@ -427,7 +428,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     }, 800);
 
     return () => clearTimeout(timer);
-  }, [effectiveCompanyId, employees, rules, shift, policy, groups, groupConfigs, shiftProfiles, manualOverrides, vacations, internalHalfOffs, dbLoaded, cloudReadyToSave]);
+  }, [effectiveCompanyId, employees, rules, shift, policy, groups, groupConfigs, shiftProfiles, manualOverrides, vacations, internalManualOverrides, dbLoaded, cloudReadyToSave]);
 
   const handleToggleUseInOtherTabs = (checked: boolean) => {
     setUseInOtherTabs(checked);
@@ -529,30 +530,223 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     });
   };
 
+  // Composição automática e reativa da Escala Interna (½ Folga Manhã + ½ Folga Tarde)
+  // Respeita regras coletivas, grupos, dias permitidos, alternância semanal e travas manuais
+  const resolvedInternalByWeek = useMemo<InternalHalfOffMap>(() => {
+    const result: InternalHalfOffMap = {};
+    if (solverResult.weeks.length === 0) return result;
+
+    const employeesById: Record<string, ScheduleEmployeeConfig> = {};
+    for (const e of activeEmployeesForMonth) employeesById[e.id] = e;
+    const allActiveIds = activeEmployeesForMonth.map((e) => e.id);
+
+    const lastMorningDay: Record<string, number> = {};
+    const lastAfternoonDay: Record<string, number> = {};
+    const historyMorning: Record<string, Record<number, number>> = {};
+    const historyAfternoon: Record<string, Record<number, number>> = {};
+    for (const e of activeEmployeesForMonth) {
+      historyMorning[e.id] = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
+      historyAfternoon[e.id] = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
+    }
+
+    solverResult.weeks.forEach((w, wIdx) => {
+      const assign = solverResult.assignments[wIdx];
+      const weekManual = internalManualOverrides[w.weekKey] || {};
+      const weekMap: Record<string, Record<number, InternalHalfOffType>> = {};
+
+      // Slots ocupados por (dia, turno) nesta semana
+      const slotOffs: Record<number, { morning: Set<string>; afternoon: Set<string> }> = {
+        1: { morning: new Set(), afternoon: new Set() },
+        2: { morning: new Set(), afternoon: new Set() },
+        3: { morning: new Set(), afternoon: new Set() },
+        4: { morning: new Set(), afternoon: new Set() },
+        5: { morning: new Set(), afternoon: new Set() },
+        6: { morning: new Set(), afternoon: new Set() },
+      };
+
+      // 1. Aplica travas manuais da Escala Interna primeiro
+      for (const emp of activeEmployeesForMonth) {
+        const empManual = weekManual[emp.id];
+        if (!empManual) continue;
+        weekMap[emp.id] = { ...empManual };
+        for (const [dStr, mode] of Object.entries(empManual)) {
+          const d = Number(dStr);
+          if (!slotOffs[d]) continue;
+          if (mode === 'morning') slotOffs[d].morning.add(emp.id);
+          else if (mode === 'afternoon') slotOffs[d].afternoon.add(emp.id);
+          else if (mode === 'full') {
+            slotOffs[d].morning.add(emp.id);
+            slotOffs[d].afternoon.add(emp.id);
+          }
+        }
+      }
+
+      const canTakeSlot = (
+        emp: ScheduleEmployeeConfig,
+        day: Weekday,
+        period: 'morning' | 'afternoon'
+      ): boolean => {
+        const occ = slotOffs[day]?.[period];
+        if (!occ) return true;
+        for (const rule of activeRulesForMonth) {
+          if (!rule.enabled) continue;
+          if (rule.applyToDays && rule.applyToDays.length > 0 && !rule.applyToDays.includes(day)) {
+            continue;
+          }
+          const rType = rule.type || 'max_simultaneous';
+          if (rType === 'max_simultaneous') {
+            if (!rule.employeeIds.includes(emp.id)) continue;
+            let count = 0;
+            for (const otherId of rule.employeeIds) {
+              if (otherId !== emp.id && occ.has(otherId)) count++;
+            }
+            if (count + 1 > rule.maxOffSameDay) return false;
+          } else if (rType === 'day_cap' || rType === 'min_present') {
+            const scopeIds = rule.employeeIds.length > 0 ? rule.employeeIds : allActiveIds;
+            if (!scopeIds.includes(emp.id)) continue;
+            const limit =
+              rType === 'min_present'
+                ? Math.max(0, scopeIds.length - Math.max(0, rule.minPresent ?? 1))
+                : Math.max(0, rule.maxOffSameDay);
+            let count = 0;
+            for (const otherId of scopeIds) {
+              if (otherId !== emp.id && occ.has(otherId)) count++;
+            }
+            if (count + 1 > limit) return false;
+          }
+        }
+        return true;
+      };
+
+      const scoreSlot = (
+        emp: ScheduleEmployeeConfig,
+        day: Weekday,
+        period: 'morning' | 'afternoon'
+      ): number => {
+        const occ = slotOffs[day][period];
+        let total = 0;
+        let sameGroup = 0;
+        for (const otherId of occ) {
+          total++;
+          if (employeesById[otherId]?.group === emp.group) sameGroup++;
+        }
+        const lastMap = period === 'morning' ? lastMorningDay : lastAfternoonDay;
+        const histMap = period === 'morning' ? historyMorning : historyAfternoon;
+        const repeatPenalty =
+          lastMap[emp.id] === day ? (emp.alternateDays ? 80 : 30) : 0;
+        const histPenalty = (histMap[emp.id]?.[day] || 0) * 14;
+        return sameGroup * 100 + total * 35 + repeatPenalty + histPenalty;
+      };
+
+      // 2. Ordena colaboradores (menos dias permitidos primeiro) e compõe automaticamente
+      const ordered = [...activeEmployeesForMonth].sort((a, b) => {
+        const da = (a.allowedDays || [1, 2, 3, 4, 5]).length;
+        const db = (b.allowedDays || [1, 2, 3, 4, 5]).length;
+        return da - db;
+      });
+
+      for (const emp of ordered) {
+        if (emp.offMode === '6x1' || emp.offMode === 'mon_fri') continue;
+        const empMap = weekMap[emp.id] ? { ...weekMap[emp.id] } : {};
+        const manualVals = Object.values(weekManual[emp.id] || {});
+        const hasManualFull = manualVals.includes('full');
+        const hasManualMorning = manualVals.includes('morning');
+        const hasManualAfternoon = manualVals.includes('afternoon');
+
+        const baseOff = assign?.offDayByEmployee?.[emp.id] ?? 0;
+        const eligibleDays = (emp.allowedDays || [1, 2, 3, 4, 5]).filter(
+          (d) => d >= 1 && d <= 5
+        ) as Weekday[];
+        const pool: Weekday[] = eligibleDays.length > 0 ? eligibleDays : [1, 2, 3, 4, 5];
+
+        let chosenMorning: Weekday | null = null;
+        let chosenAfternoon: Weekday | null = null;
+
+        if (!hasManualFull) {
+          if (!hasManualMorning) {
+            const avail = pool.filter((d) => !empMap[d]);
+            const candidates = (avail.length > 0 ? avail : pool).sort(
+              (a, b) => scoreSlot(emp, a, 'morning') - scoreSlot(emp, b, 'morning')
+            );
+            const valid = candidates.find((d) => canTakeSlot(emp, d, 'morning')) ?? candidates[0];
+            if (valid) {
+              chosenMorning = valid;
+              empMap[valid] = 'morning';
+              slotOffs[valid].morning.add(emp.id);
+              lastMorningDay[emp.id] = valid;
+              historyMorning[emp.id][valid] = (historyMorning[emp.id][valid] || 0) + 1;
+            }
+          }
+
+          if (!hasManualAfternoon) {
+            const avail = pool.filter((d) => !empMap[d] && d !== chosenMorning);
+            const fallbackPool = pool.filter((d) => d !== chosenMorning);
+            const baseList = avail.length > 0 ? avail : fallbackPool.length > 0 ? fallbackPool : pool;
+            const candidates = [...baseList].sort(
+              (a, b) => scoreSlot(emp, a, 'afternoon') - scoreSlot(emp, b, 'afternoon')
+            );
+            const valid = candidates.find((d) => canTakeSlot(emp, d, 'afternoon')) ?? candidates[0];
+            if (valid && !empMap[valid]) {
+              chosenAfternoon = valid;
+              empMap[valid] = 'afternoon';
+              slotOffs[valid].afternoon.add(emp.id);
+              lastAfternoonDay[emp.id] = valid;
+              historyAfternoon[emp.id][valid] = (historyAfternoon[emp.id][valid] || 0) + 1;
+            }
+          }
+        }
+
+        // Se a escala normal tinha folga inteira num dia útil diferente dos escolhidos, marca 'work'
+        if (
+          baseOff >= 1 &&
+          baseOff <= 5 &&
+          !empMap[baseOff] &&
+          baseOff !== chosenMorning &&
+          baseOff !== chosenAfternoon
+        ) {
+          empMap[baseOff] = 'work';
+        }
+
+        weekMap[emp.id] = empMap;
+      }
+
+      result[w.weekKey] = weekMap;
+    });
+
+    return result;
+  }, [solverResult, activeEmployeesForMonth, activeRulesForMonth, internalManualOverrides]);
+
+  const hasInternalManualOverridesInMonth = useMemo(() => {
+    return solverResult.weeks.some((w) => {
+      const wm = internalManualOverrides[w.weekKey];
+      return wm && Object.keys(wm).length > 0;
+    });
+  }, [solverResult.weeks, internalManualOverrides]);
+
   const handleCycleInternalCell = (
     weekKey: string,
     empId: string,
     clickedDay: Weekday,
-    baseIsOff: boolean
+    currentEffective: InternalHalfOffType | undefined
   ) => {
-    setInternalHalfOffs((prev) => {
+    setInternalManualOverrides((prev) => {
       const next: InternalHalfOffMap = { ...prev };
       const weekMap = { ...(next[weekKey] || {}) };
       const empMap = { ...(weekMap[empId] || {}) };
-      const current: InternalHalfOffType | undefined = empMap[clickedDay];
+      const manualCurrent = empMap[clickedDay];
 
-      if (!current) {
-        empMap[clickedDay] = 'morning';
-      } else if (current === 'morning') {
+      // Ciclo intuitivo: (automático) → ½ Manhã → ½ Tarde → Folga Inteira → Trabalha → volta ao automático
+      if (!manualCurrent) {
+        if (currentEffective === 'morning') empMap[clickedDay] = 'afternoon';
+        else if (currentEffective === 'afternoon') empMap[clickedDay] = 'full';
+        else if (currentEffective === 'full') empMap[clickedDay] = 'work';
+        else empMap[clickedDay] = 'morning';
+      } else if (manualCurrent === 'morning') {
         empMap[clickedDay] = 'afternoon';
-      } else if (current === 'afternoon') {
+      } else if (manualCurrent === 'afternoon') {
         empMap[clickedDay] = 'full';
-      } else if (current === 'full') {
-        if (baseIsOff) {
-          empMap[clickedDay] = 'work';
-        } else {
-          delete empMap[clickedDay];
-        }
+      } else if (manualCurrent === 'full') {
+        empMap[clickedDay] = 'work';
       } else {
         delete empMap[clickedDay];
       }
@@ -572,85 +766,14 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     });
   };
 
-  const handleResetInternalMonth = () => {
-    if (
-      !confirm(
-        'Deseja resetar os ajustes de meia folga da Escala Interna neste mês e espelhar novamente a Escala Normal?'
-      )
-    ) {
-      return;
-    }
-    setInternalHalfOffs((prev) => {
+  const handleClearInternalManualOverrides = () => {
+    setInternalManualOverrides((prev) => {
       const next = { ...prev };
       solverResult.weeks.forEach((w) => {
         delete next[w.weekKey];
       });
       return next;
     });
-  };
-
-  const handleAutoGenerateInternalMonth = () => {
-    if (solverResult.weeks.length === 0) return;
-    setInternalHalfOffs((prev) => {
-      const next: InternalHalfOffMap = { ...prev };
-      // Histórico por colaborador para alternar dias entre semanas
-      const lastMorningDay: Record<string, number> = {};
-      const lastAfternoonDay: Record<string, number> = {};
-
-      solverResult.weeks.forEach((w, wIdx) => {
-        const assign = solverResult.assignments[wIdx];
-        const weekMap: Record<string, Record<number, InternalHalfOffType>> = {};
-        // Contagem de quantos colaboradores já estão de meia folga em cada (dia, turno) para evitar colisão
-        const morningCount: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
-        const afternoonCount: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
-
-        for (const emp of activeEmployeesForMonth) {
-          if (emp.offMode === '6x1') continue;
-          const baseOff = assign?.offDayByEmployee?.[emp.id] ?? 0;
-          const empMap: Record<number, InternalHalfOffType> = {};
-          // Dias elegíveis para meia folga (prioriza dias úteis permitidos do colaborador)
-          const eligibleDays = (emp.allowedDays || [1, 2, 3, 4, 5]).filter((d) => d >= 1 && d <= 5);
-          const pool = eligibleDays.length >= 2 ? eligibleDays : ([1, 2, 3, 4, 5] as Weekday[]);
-
-          // Escolhe melhor dia para ½ Folga Manhã (menor colisão + alternância semanal)
-          const sortedMorning = [...pool].sort((a, b) => {
-            const scoreA = morningCount[a] * 10 + (lastMorningDay[emp.id] === a ? 3 : 0);
-            const scoreB = morningCount[b] * 10 + (lastMorningDay[emp.id] === b ? 3 : 0);
-            return scoreA - scoreB;
-          });
-          const mDay = sortedMorning[0];
-          morningCount[mDay] = (morningCount[mDay] || 0) + 1;
-          lastMorningDay[emp.id] = mDay;
-
-          // Escolhe melhor dia diferente para ½ Folga Tarde
-          const afternoonPool = pool.filter((d) => d !== mDay);
-          const sortedAfternoon = [...(afternoonPool.length > 0 ? afternoonPool : pool)].sort((a, b) => {
-            const scoreA = afternoonCount[a] * 10 + (lastAfternoonDay[emp.id] === a ? 3 : 0);
-            const scoreB = afternoonCount[b] * 10 + (lastAfternoonDay[emp.id] === b ? 3 : 0);
-            return scoreA - scoreB;
-          });
-          const aDay = sortedAfternoon[0];
-          afternoonCount[aDay] = (afternoonCount[aDay] || 0) + 1;
-          lastAfternoonDay[emp.id] = aDay;
-
-          // Se a escala normal tinha uma folga inteira em outro dia útil, marca como 'work' na interna
-          if (baseOff >= 1 && baseOff <= 5 && baseOff !== mDay && baseOff !== aDay) {
-            empMap[baseOff] = 'work';
-          }
-          empMap[mDay] = 'morning';
-          empMap[aDay] = 'afternoon';
-          weekMap[emp.id] = empMap;
-        }
-
-        next[w.weekKey] = weekMap;
-      });
-
-      return next;
-    });
-    setInternalAutoMsg(
-      `✓ Gerado automaticamente para ${solverResult.weeks.length} semanas (${activeEmployeesForMonth.length} colaboradores)`
-    );
-    setTimeout(() => setInternalAutoMsg(''), 4000);
   };
 
   const updateEmployeeWorkload = (empId: string, val: string) => {
@@ -1553,7 +1676,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       companyName: activeCompany ? activeCompany.name : 'Todas as Empresas',
       companyCnpj: activeCompany?.cnpj,
       scheduleMode,
-      internalHalfOffs,
+      internalHalfOffs: resolvedInternalByWeek,
     });
   };
 
@@ -1812,17 +1935,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setScheduleMode('interna');
-                    const hasAnyForMonth = solverResult.weeks.some(
-                      (w) =>
-                        internalHalfOffs[w.weekKey] &&
-                        Object.keys(internalHalfOffs[w.weekKey]).length > 0
-                    );
-                    if (!hasAnyForMonth && solverResult.weeks.length > 0) {
-                      handleAutoGenerateInternalMonth();
-                    }
-                  }}
+                  onClick={() => setScheduleMode('interna')}
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
                     scheduleMode === 'interna'
                       ? 'bg-indigo-600 text-white shadow-sm'
@@ -1836,32 +1949,19 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
             {scheduleMode === 'interna' && (
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[11px] font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-lg">
-                  Duplicada da Escala Normal • Clique em qualquer dia para alternar:{' '}
-                  <strong>½ Folga Manhã</strong> → <strong>½ Folga Tarde</strong> →{' '}
-                  <strong>Folga Inteira</strong> → <strong>Normal</strong>
+                  <strong>Composição automática ativa</strong> (recalcula conforme regras e grupos) • Clique em qualquer dia para travar/alternar manualmente:{' '}
+                  <strong>½ Manhã</strong> → <strong>½ Tarde</strong> → <strong>Folga</strong> → <strong>Trabalha</strong> → <strong>Automático</strong>
                 </span>
-                <button
-                  type="button"
-                  onClick={handleAutoGenerateInternalMonth}
-                  disabled={solverResult.weeks.length === 0}
-                  className="px-3 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold hover:bg-indigo-700 disabled:opacity-40 flex items-center gap-1 shadow-xs"
-                  title="Distribuir automaticamente 1 meia folga Manhã + 1 meia folga Tarde por semana sem colisão"
-                >
-                  <Sparkles size={12} /> Gerar Automático (½ Folga)
-                </button>
-                {internalAutoMsg && (
-                  <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                    {internalAutoMsg}
-                  </span>
+                {hasInternalManualOverridesInMonth && (
+                  <button
+                    type="button"
+                    onClick={handleClearInternalManualOverrides}
+                    className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800 hover:bg-amber-100 flex items-center gap-1"
+                    title="Remover travas manuais da Escala Interna neste mês e voltar 100% ao automático"
+                  >
+                    <Unlock size={12} /> Limpar Ajustes Manuais (Interna)
+                  </button>
                 )}
-                <button
-                  type="button"
-                  onClick={handleResetInternalMonth}
-                  className="px-2.5 py-1 rounded-lg border border-indigo-200 bg-white text-[11px] font-bold text-indigo-700 hover:bg-indigo-50 flex items-center gap-1"
-                  title="Copiar novamente a Escala Normal para a Escala Interna neste mês"
-                >
-                  <RotateCcw size={12} /> Copiar da Normal
-                </button>
               </div>
             )}
           </div>
@@ -2432,8 +2532,11 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                     const baseIsOff = offDay === d;
                                     const internalOverride =
                                       scheduleMode === 'interna'
-                                        ? internalHalfOffs[week.weekKey]?.[emp.id]?.[d]
+                                        ? resolvedInternalByWeek[week.weekKey]?.[emp.id]?.[d]
                                         : undefined;
+                                    const isInternalManual =
+                                      scheduleMode === 'interna' &&
+                                      Boolean(internalManualOverrides[week.weekKey]?.[emp.id]?.[d]);
                                     const isOff =
                                       internalOverride === 'full'
                                         ? true
@@ -2460,12 +2563,17 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                         key={d}
                                         onClick={() =>
                                           scheduleMode === 'interna'
-                                            ? handleCycleInternalCell(week.weekKey, emp.id, d, baseIsOff)
+                                            ? handleCycleInternalCell(
+                                                week.weekKey,
+                                                emp.id,
+                                                d,
+                                                internalOverride
+                                              )
                                             : handleToggleCellManualOff(week.weekKey, emp.id, d)
                                         }
                                         title={
                                           scheduleMode === 'interna'
-                                            ? `Escala Interna: clique para alternar (½ Folga Manhã → ½ Folga Tarde → Folga Inteira → Normal)`
+                                            ? `Escala Interna${isInternalManual ? ' (Trava Manual)' : ' (Automático)'}: clique para alternar (½ Manhã → ½ Tarde → Folga → Trabalha → Automático)`
                                             : isOff && isManual
                                             ? 'Clique para remover folga manual e voltar ao automático'
                                             : `Clique para definir FOLGA manual de ${emp.name} nesta ${WEEKDAY_LABELS[d]} | Intervalo: ${empShift.breakStart}–${empShift.breakEnd}`
@@ -2480,14 +2588,18 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                       >
                                         {internalOverride === 'morning' ? (
                                           <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-sky-100 text-sky-800 border border-sky-300 font-bold text-[10px] leading-tight">
-                                            <span>½ FOLGA MANHÃ</span>
+                                            <span className="inline-flex items-center gap-0.5">
+                                              {isInternalManual && <Lock size={9} />} ½ FOLGA MANHÃ
+                                            </span>
                                             <span className="text-[9px] font-semibold text-sky-700">
                                               Trab: {afternoonLabel}
                                             </span>
                                           </span>
                                         ) : internalOverride === 'afternoon' ? (
                                           <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-purple-100 text-purple-800 border border-purple-300 font-bold text-[10px] leading-tight">
-                                            <span>½ FOLGA TARDE</span>
+                                            <span className="inline-flex items-center gap-0.5">
+                                              {isInternalManual && <Lock size={9} />} ½ FOLGA TARDE
+                                            </span>
                                             <span className="text-[9px] font-semibold text-purple-700">
                                               Trab: {morningLabel}
                                             </span>
@@ -2495,14 +2607,14 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                         ) : isOff ? (
                                           <span
                                             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold text-[11px] border ${
-                                              internalOverride === 'full'
+                                              isInternalManual
                                                 ? 'bg-indigo-100 text-indigo-800 border-indigo-300'
                                                 : isManual
                                                 ? 'bg-blue-100 text-blue-800 border-blue-300'
                                                 : 'bg-emerald-100 text-emerald-800 border-emerald-300'
                                             }`}
                                           >
-                                            {(isManual || internalOverride === 'full') && <Lock size={10} />} FOLGA
+                                            {(isManual || isInternalManual) && <Lock size={10} />} FOLGA
                                           </span>
                                         ) : covTag ? (
                                           <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-red-100 text-red-700 border border-red-300 font-bold text-[11px] leading-tight">
@@ -2522,8 +2634,11 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                   {(() => {
                                     const satInternal =
                                       scheduleMode === 'interna'
-                                        ? internalHalfOffs[week.weekKey]?.[emp.id]?.[6]
+                                        ? resolvedInternalByWeek[week.weekKey]?.[emp.id]?.[6]
                                         : undefined;
+                                    const isSatInternalManual =
+                                      scheduleMode === 'interna' &&
+                                      Boolean(internalManualOverrides[week.weekKey]?.[emp.id]?.[6]);
                                     const effectiveSatOff =
                                       satInternal === 'full'
                                         ? true
@@ -2536,12 +2651,17 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                       <td
                                         onClick={() =>
                                           scheduleMode === 'interna'
-                                            ? handleCycleInternalCell(week.weekKey, emp.id, 6, satOff)
+                                            ? handleCycleInternalCell(
+                                                week.weekKey,
+                                                emp.id,
+                                                6,
+                                                satInternal
+                                              )
                                             : handleToggleCellManualOff(week.weekKey, emp.id, 6)
                                         }
                                         title={
                                           scheduleMode === 'interna'
-                                            ? 'Escala Interna: clique para alternar (½ Folga Manhã → ½ Folga Tarde → Folga Inteira → Normal)'
+                                            ? 'Escala Interna: clique para alternar (½ Manhã → ½ Tarde → Folga → Trabalha → Automático)'
                                             : 'Clique para fixar/alternar folga manual no Sábado nesta semana'
                                         }
                                         className={`py-2 px-1.5 text-center cursor-pointer select-none ${
@@ -2554,14 +2674,18 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                       >
                                         {satInternal === 'morning' ? (
                                           <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-sky-100 text-sky-800 border border-sky-300 font-bold text-[10px] leading-tight">
-                                            <span>½ FOLGA MANHÃ</span>
+                                            <span className="inline-flex items-center gap-0.5">
+                                              {isSatInternalManual && <Lock size={9} />} ½ FOLGA MANHÃ
+                                            </span>
                                             <span className="text-[9px] font-semibold text-sky-700">
                                               Trab: Tarde
                                             </span>
                                           </span>
                                         ) : satInternal === 'afternoon' ? (
                                           <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-purple-100 text-purple-800 border border-purple-300 font-bold text-[10px] leading-tight">
-                                            <span>½ FOLGA TARDE</span>
+                                            <span className="inline-flex items-center gap-0.5">
+                                              {isSatInternalManual && <Lock size={9} />} ½ FOLGA TARDE
+                                            </span>
                                             <span className="text-[9px] font-semibold text-purple-700">
                                               Trab: {empShift.saturdayStart}–{empShift.saturdayEnd}
                                             </span>
@@ -2569,14 +2693,14 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                         ) : effectiveSatOff ? (
                                           <span
                                             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold text-[11px] border ${
-                                              satInternal === 'full'
+                                              isSatInternalManual
                                                 ? 'bg-indigo-100 text-indigo-800 border-indigo-300'
                                                 : isManual && offDay === 6
                                                 ? 'bg-blue-100 text-blue-800 border-blue-300'
                                                 : 'bg-emerald-100 text-emerald-800 border-emerald-300'
                                             }`}
                                           >
-                                            {((isManual && offDay === 6) || satInternal === 'full') && (
+                                            {((isManual && offDay === 6) || isSatInternalManual) && (
                                               <Lock size={10} />
                                             )}{' '}
                                             FOLGA
