@@ -588,6 +588,66 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     });
   };
 
+  const handleAutoGenerateInternalMonth = () => {
+    if (!solverResult.success || solverResult.weeks.length === 0) return;
+    setInternalHalfOffs((prev) => {
+      const next: InternalHalfOffMap = { ...prev };
+      // Histórico por colaborador para alternar dias entre semanas
+      const lastMorningDay: Record<string, number> = {};
+      const lastAfternoonDay: Record<string, number> = {};
+
+      solverResult.weeks.forEach((w, wIdx) => {
+        const assign = solverResult.assignments[wIdx];
+        const weekMap: Record<string, Record<number, InternalHalfOffType>> = {};
+        // Contagem de quantos colaboradores já estão de meia folga em cada (dia, turno) para evitar colisão
+        const morningCount: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
+        const afternoonCount: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
+
+        for (const emp of activeEmployeesForMonth) {
+          if (emp.offMode === '6x1') continue;
+          const baseOff = assign.offDayByEmployee[emp.id];
+          const empMap: Record<number, InternalHalfOffType> = {};
+          // Dias elegíveis para meia folga (prioriza dias úteis permitidos do colaborador)
+          const eligibleDays = (emp.allowedDays || [1, 2, 3, 4, 5]).filter((d) => d >= 1 && d <= 5);
+          const pool = eligibleDays.length >= 2 ? eligibleDays : ([1, 2, 3, 4, 5] as Weekday[]);
+
+          // Escolhe melhor dia para ½ Folga Manhã (menor colisão + alternância semanal)
+          const sortedMorning = [...pool].sort((a, b) => {
+            const scoreA = morningCount[a] * 10 + (lastMorningDay[emp.id] === a ? 3 : 0);
+            const scoreB = morningCount[b] * 10 + (lastMorningDay[emp.id] === b ? 3 : 0);
+            return scoreA - scoreB;
+          });
+          const mDay = sortedMorning[0];
+          morningCount[mDay] = (morningCount[mDay] || 0) + 1;
+          lastMorningDay[emp.id] = mDay;
+
+          // Escolhe melhor dia diferente para ½ Folga Tarde
+          const afternoonPool = pool.filter((d) => d !== mDay);
+          const sortedAfternoon = [...(afternoonPool.length > 0 ? afternoonPool : pool)].sort((a, b) => {
+            const scoreA = afternoonCount[a] * 10 + (lastAfternoonDay[emp.id] === a ? 3 : 0);
+            const scoreB = afternoonCount[b] * 10 + (lastAfternoonDay[emp.id] === b ? 3 : 0);
+            return scoreA - scoreB;
+          });
+          const aDay = sortedAfternoon[0];
+          afternoonCount[aDay] = (afternoonCount[aDay] || 0) + 1;
+          lastAfternoonDay[emp.id] = aDay;
+
+          // Se a escala normal tinha uma folga inteira em outro dia útil, marca como 'work' na interna
+          if (baseOff >= 1 && baseOff <= 5 && baseOff !== mDay && baseOff !== aDay) {
+            empMap[baseOff] = 'work';
+          }
+          empMap[mDay] = 'morning';
+          empMap[aDay] = 'afternoon';
+          weekMap[emp.id] = empMap;
+        }
+
+        next[w.weekKey] = weekMap;
+      });
+
+      return next;
+    });
+  };
+
   const updateEmployeeWorkload = (empId: string, val: string) => {
     setEmployees((prev) =>
       prev.map((item) => {
@@ -1765,6 +1825,15 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                   <strong>½ Folga Manhã</strong> → <strong>½ Folga Tarde</strong> →{' '}
                   <strong>Folga Inteira</strong> → <strong>Normal</strong>
                 </span>
+                <button
+                  type="button"
+                  onClick={handleAutoGenerateInternalMonth}
+                  disabled={!solverResult.success}
+                  className="px-3 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold hover:bg-indigo-700 disabled:opacity-40 flex items-center gap-1 shadow-xs"
+                  title="Distribuir automaticamente 1 meia folga Manhã + 1 meia folga Tarde por semana sem colisão"
+                >
+                  <Sparkles size={12} /> Gerar Automático (½ Folga)
+                </button>
                 <button
                   type="button"
                   onClick={handleResetInternalMonth}
