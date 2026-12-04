@@ -357,10 +357,27 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     if (!dbLoaded && effectiveCompanyId) return;
     setCloudReadyToSave(false);
 
-    // 1. Prioriza configuração salva na nuvem (Supabase) para sincronizar entre computadores
+    // 1. Compara configuração salva na nuvem (Supabase) com localStorage e usa a mais recente
     const cloudCfg = extractCloudSchedule5x2FromEmployees(companyDbEmployees, effectiveCompanyId);
+    let localRaw: StoredSchedule5x2Config | null = null;
+    try {
+      const rawStr = localStorage.getItem(getCompanyScheduleStorageKey(effectiveCompanyId));
+      if (rawStr) {
+        const parsed = JSON.parse(rawStr);
+        if (parsed && Array.isArray(parsed.employees) && Array.isArray(parsed.rules)) {
+          localRaw = parsed as StoredSchedule5x2Config;
+        }
+      }
+    } catch {
+      // ignora erro de parse
+    }
+
+    const cloudTime = cloudCfg?.updatedAt || '';
+    const localTime = localRaw?.updatedAt || '';
+    const useCloud = Boolean(cloudCfg && (!localRaw || cloudTime >= localTime));
+
     let cfg: StoredSchedule5x2Config;
-    if (cloudCfg) {
+    if (useCloud && cloudCfg) {
       const { groups: gList, groupConfigs: gcList } = ensureGroupsSynchronized(
         cloudCfg.groups,
         cloudCfg.groupConfigs,
@@ -409,6 +426,9 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
   }, [effectiveCompanyId, dbLoaded]);
 
   useEffect(() => {
+    // Não sobrescreve localStorage nem nuvem enquanto a empresa selecionada ainda está carregando
+    if (!cloudReadyToSave) return;
+
     const toStore: StoredSchedule5x2Config = {
       employees,
       rules,
@@ -420,6 +440,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       manualOverrides,
       vacations,
       internalManualOverrides,
+      updatedAt: new Date().toISOString(),
     };
     try {
       localStorage.setItem(getCompanyScheduleStorageKey(effectiveCompanyId), JSON.stringify(toStore));
@@ -427,13 +448,28 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       // Ignora erro de quota
     }
 
-    if (!dbLoaded || !cloudReadyToSave || companyDbEmployees.length === 0) return;
+    if (!dbLoaded || companyDbEmployees.length === 0) return;
 
     setCloudSyncStatus('saving');
     const timer = setTimeout(async () => {
       const res = await saveCloudSchedule5x2(companyDbEmployees, effectiveCompanyId, toStore);
+      if (res.ok && res.anchorId && res.savedConfig) {
+        setDbEmployees((prev) =>
+          prev.map((e) =>
+            e.id === res.anchorId
+              ? {
+                  ...e,
+                  custom_schedule: {
+                    ...(e.custom_schedule || {}),
+                    _schedule_5x2_config: res.savedConfig,
+                  },
+                }
+              : e
+          )
+        );
+      }
       setCloudSyncStatus(res.ok ? 'saved' : 'error');
-    }, 800);
+    }, 350);
 
     return () => clearTimeout(timer);
   }, [effectiveCompanyId, employees, rules, shift, policy, groups, groupConfigs, shiftProfiles, manualOverrides, vacations, internalManualOverrides, dbLoaded, cloudReadyToSave]);
@@ -656,11 +692,14 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       for (const emp of ordered) {
         if (emp.offMode === '6x1' || emp.offMode === 'mon_fri') continue;
         const empMap = weekMap[emp.id] ? { ...weekMap[emp.id] } : {};
-        const manualVals = Object.values(weekManual[emp.id] || {});
+        const empManualObj = weekManual[emp.id] || {};
+        const manualVals = Object.values(empManualObj);
         const hasManualFull = manualVals.includes('full');
         const hasManualMorning = manualVals.includes('morning');
         const hasManualAfternoon = manualVals.includes('afternoon');
-        const hasManualWork = manualVals.includes('work');
+        // Só suprime preenchimento automático de meias folgas se a gestão definiu explicitamente a semana toda
+        // (ex: via modal "Dividir folga" ou botão "Tirar folga", que travam os 6 dias Seg-Sáb)
+        const isExplicitFullWeekManual = Object.keys(empManualObj).length >= 6;
 
         const baseOff = assign?.offDayByEmployee?.[emp.id] ?? 0;
         const eligibleDays = (emp.allowedDays || [1, 2, 3, 4, 5]).filter(
@@ -671,7 +710,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
         let chosenMorning: Weekday | null = null;
         let chosenAfternoon: Weekday | null = null;
 
-        if (!hasManualFull && !hasManualWork) {
+        if (!hasManualFull && !isExplicitFullWeekManual) {
           if (!hasManualMorning) {
             const avail = pool.filter((d) => !empMap[d]);
             const candidates = (avail.length > 0 ? avail : pool).sort(

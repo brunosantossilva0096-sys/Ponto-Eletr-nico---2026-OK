@@ -96,7 +96,7 @@ export async function saveCloudSchedule5x2(
   emps: Employee[],
   companyId: string,
   config: StoredSchedule5x2Config
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; anchorId?: string; savedConfig?: StoredSchedule5x2Config }> {
   const candidates = emps.filter((e) => (!companyId ? true : e.company_id === companyId));
   const anchor = candidates[0];
   if (!anchor) {
@@ -105,7 +105,7 @@ export async function saveCloudSchedule5x2(
 
   const payloadConfig: StoredSchedule5x2Config = {
     ...config,
-    updatedAt: new Date().toISOString(),
+    updatedAt: config.updatedAt || new Date().toISOString(),
   };
 
   const nextCustomSchedule = {
@@ -121,7 +121,7 @@ export async function saveCloudSchedule5x2(
   if (error) {
     return { ok: false, error: error.message };
   }
-  return { ok: true };
+  return { ok: true, anchorId: anchor.id, savedConfig: payloadConfig };
 }
 
 export interface TimeBankAdjustment {

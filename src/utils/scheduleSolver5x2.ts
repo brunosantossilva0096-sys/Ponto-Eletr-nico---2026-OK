@@ -762,27 +762,27 @@ function solveWeekCSP(
     remainingEmployees.push(emp);
   }
 
-  const domains: Record<string, Weekday[]> = {};
-  for (const emp of remainingEmployees) {
-    let dom = emp.allowedDays && emp.allowedDays.length > 0 ? [...emp.allowedDays] : ([1, 2, 3, 4, 5] as Weekday[]);
-    if (emp.alternateDays && dom.length >= 2) {
-      const prevDay = prevWeekAssignment?.[emp.id];
-      if (prevDay) {
-        const filtered = dom.filter((d) => d !== prevDay);
-        if (filtered.length > 0) dom = filtered;
-      } else {
-        const firstChoice = dom[weekIndex % dom.length];
-        dom = [firstChoice, ...dom.filter((d) => d !== firstChoice)];
+  const buildDomains = (enforceAlternate: boolean): Record<string, Weekday[]> => {
+    const doms: Record<string, Weekday[]> = {};
+    for (const emp of remainingEmployees) {
+      let dom =
+        emp.allowedDays && emp.allowedDays.length > 0
+          ? [...emp.allowedDays]
+          : ([1, 2, 3, 4, 5] as Weekday[]);
+      if (enforceAlternate && emp.alternateDays && dom.length >= 2) {
+        const prevDay = prevWeekAssignment?.[emp.id];
+        if (prevDay) {
+          const filtered = dom.filter((d) => d !== prevDay);
+          if (filtered.length > 0) dom = filtered;
+        } else {
+          const firstChoice = dom[weekIndex % dom.length];
+          dom = [firstChoice, ...dom.filter((d) => d !== firstChoice)];
+        }
       }
+      doms[emp.id] = dom;
     }
-    domains[emp.id] = dom;
-  }
-
-  for (const emp of remainingEmployees) {
-    if (domains[emp.id].length === 0) {
-      return { assignment: null, backtracks: 0 };
-    }
-  }
+    return doms;
+  };
 
   const ruleDegree: Record<string, number> = {};
   for (const emp of remainingEmployees) ruleDegree[emp.id] = 0;
@@ -797,42 +797,90 @@ function solveWeekCSP(
     }
   }
 
-  const ordered = [...remainingEmployees].sort((a, b) => {
-    const diffDom = domains[a.id].length - domains[b.id].length;
+  let backtracks = 0;
+
+  const trySolveWithDomains = (
+    domains: Record<string, Weekday[]>
+  ): Record<string, Weekday | 0> | null => {
+    for (const emp of remainingEmployees) {
+      if (!domains[emp.id] || domains[emp.id].length === 0) return null;
+    }
+    const ordered = [...remainingEmployees].sort((a, b) => {
+      const diffDom = domains[a.id].length - domains[b.id].length;
+      if (diffDom !== 0) return diffDom;
+      return (ruleDegree[b.id] || 0) - (ruleDegree[a.id] || 0);
+    });
+
+    const working: Record<string, Weekday | 0> = { ...current };
+    let localSteps = 0;
+    const MAX_STEPS = 40000;
+
+    function backtrack(idx: number): boolean {
+      if (idx === ordered.length) return true;
+      if (localSteps > MAX_STEPS) return false;
+
+      const emp = ordered[idx];
+      const candidates = [...domains[emp.id]].sort((d1, d2) => {
+        const s1 = scoreCandidateDay(emp, d1, working, employeesById, prevWeekAssignment, historyCounts);
+        const s2 = scoreCandidateDay(emp, d2, working, employeesById, prevWeekAssignment, historyCounts);
+        return s1 - s2;
+      });
+
+      for (const day of candidates) {
+        if (!isConsistentWithCollectiveRules(emp.id, day, working, rules, allEmployeeIds)) {
+          continue;
+        }
+        working[emp.id] = day;
+        if (backtrack(idx + 1)) {
+          return true;
+        }
+        delete working[emp.id];
+        backtracks++;
+        localSteps++;
+      }
+
+      return false;
+    }
+
+    return backtrack(0) ? { ...working } : null;
+  };
+
+  // Passo 1: rigoroso (respeita travas manuais, dias permitidos, alternância e regras coletivas)
+  const strictRes = trySolveWithDomains(buildDomains(true));
+  if (strictRes) {
+    return { assignment: strictRes, backtracks };
+  }
+
+  // Passo 2: relaxa alternância semanal mantendo todas as travas manuais, dias permitidos e regras coletivas
+  const relaxedAltRes = trySolveWithDomains(buildDomains(false));
+  if (relaxedAltRes) {
+    return { assignment: relaxedAltRes, backtracks };
+  }
+
+  // Passo 3: melhor esforço — preserva 100% das escolhas manuais e dias permitidos da gestão,
+  // escolhendo o dia com menor conflito para os demais colaboradores (alertas aparecem na Auditoria)
+  const fallbackDomains = buildDomains(false);
+  const fallbackOrdered = [...remainingEmployees].sort((a, b) => {
+    const diffDom = (fallbackDomains[a.id]?.length || 5) - (fallbackDomains[b.id]?.length || 5);
     if (diffDom !== 0) return diffDom;
     return (ruleDegree[b.id] || 0) - (ruleDegree[a.id] || 0);
   });
-
-  let backtracks = 0;
-
-  function backtrack(idx: number): boolean {
-    if (idx === ordered.length) return true;
-
-    const emp = ordered[idx];
-    const candidates = [...domains[emp.id]].sort((d1, d2) => {
-      const s1 = scoreCandidateDay(emp, d1, current, employeesById, prevWeekAssignment, historyCounts);
-      const s2 = scoreCandidateDay(emp, d2, current, employeesById, prevWeekAssignment, historyCounts);
+  const bestEffort: Record<string, Weekday | 0> = { ...current };
+  for (const emp of fallbackOrdered) {
+    const dom = fallbackDomains[emp.id] && fallbackDomains[emp.id].length > 0
+      ? fallbackDomains[emp.id]
+      : ([1, 2, 3, 4, 5] as Weekday[]);
+    const sorted = [...dom].sort((d1, d2) => {
+      const ok1 = isConsistentWithCollectiveRules(emp.id, d1, bestEffort, rules, allEmployeeIds) ? 0 : 10000;
+      const ok2 = isConsistentWithCollectiveRules(emp.id, d2, bestEffort, rules, allEmployeeIds) ? 0 : 10000;
+      const s1 = ok1 + scoreCandidateDay(emp, d1, bestEffort, employeesById, prevWeekAssignment, historyCounts);
+      const s2 = ok2 + scoreCandidateDay(emp, d2, bestEffort, employeesById, prevWeekAssignment, historyCounts);
       return s1 - s2;
     });
-
-    for (const day of candidates) {
-      if (!isConsistentWithCollectiveRules(emp.id, day, current, rules, allEmployeeIds)) {
-        continue;
-      }
-
-      current[emp.id] = day;
-      if (backtrack(idx + 1)) {
-        return true;
-      }
-      delete current[emp.id];
-      backtracks++;
-    }
-
-    return false;
+    bestEffort[emp.id] = sorted[0];
   }
 
-  const ok = backtrack(0);
-  return { assignment: ok ? { ...current } : null, backtracks };
+  return { assignment: bestEffort, backtracks };
 }
 
 export function getLegalMaxWeeklyHoursForWeek(
