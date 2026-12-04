@@ -168,13 +168,13 @@ export function printScheduleWeekHtml(params: {
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     th, td { border: 1px solid #cbd5e1 !important; padding: 8px 6px; text-align: center; }
     th { background-color: #1e3a5f !important; color: #ffffff !important; font-weight: bold; }
-    tbody tr:nth-child(even) td { background-color: #f8fafc !important; }
+    tbody tr:nth-child(even) td:not(.folga):not(.half-morning):not(.half-afternoon):not(.dsr):not(.cohab) { background-color: #f8fafc !important; }
     td.name { text-align: left; font-weight: bold; color: #0f172a; }
-    td.folga { background-color: #d1fae5 !important; color: #065f46 !important; font-weight: bold; }
-    td.half-morning { background-color: #e0f2fe !important; color: #075985 !important; font-weight: bold; }
-    td.half-afternoon { background-color: #f3e8ff !important; color: #6b21a8 !important; font-weight: bold; }
-    td.dsr { background-color: #fef3c7 !important; color: #92400e !important; font-weight: bold; }
-    td.cohab { background-color: #fee2e2 !important; color: #b91c1c !important; font-weight: bold; }
+    tbody tr td.folga { background-color: #d1fae5 !important; color: #065f46 !important; font-weight: bold; }
+    tbody tr td.half-morning { background-color: #e0f2fe !important; color: #075985 !important; font-weight: bold; }
+    tbody tr td.half-afternoon { background-color: #f3e8ff !important; color: #6b21a8 !important; font-weight: bold; }
+    tbody tr td.dsr { background-color: #fef3c7 !important; color: #92400e !important; font-weight: bold; }
+    tbody tr td.cohab { background-color: #fee2e2 !important; color: #b91c1c !important; font-weight: bold; }
     .cohab-tag { font-size: 10px; font-weight: 900; color: #991b1b !important; letter-spacing: 0.5px; margin-top: 2px; }
     .sub { font-size: 10px; opacity: 0.85; }
     .footer { margin-top: 12px; font-size: 11px; color: #64748b; display: flex; justify-content: space-between; }
@@ -182,11 +182,11 @@ export function printScheduleWeekHtml(params: {
       .no-print { display: none !important; }
       html, body { padding: 0; margin: 0; }
       th { background-color: #1e3a5f !important; color: #ffffff !important; }
-      td.folga { background-color: #d1fae5 !important; color: #065f46 !important; }
-      td.half-morning { background-color: #e0f2fe !important; color: #075985 !important; }
-      td.half-afternoon { background-color: #f3e8ff !important; color: #6b21a8 !important; }
-      td.dsr { background-color: #fef3c7 !important; color: #92400e !important; }
-      td.cohab { background-color: #fee2e2 !important; color: #b91c1c !important; }
+      tbody tr td.folga { background-color: #d1fae5 !important; color: #065f46 !important; }
+      tbody tr td.half-morning { background-color: #e0f2fe !important; color: #075985 !important; }
+      tbody tr td.half-afternoon { background-color: #f3e8ff !important; color: #6b21a8 !important; }
+      tbody tr td.dsr { background-color: #fef3c7 !important; color: #92400e !important; }
+      tbody tr td.cohab { background-color: #fee2e2 !important; color: #b91c1c !important; }
     }
   </style>
 </head>
