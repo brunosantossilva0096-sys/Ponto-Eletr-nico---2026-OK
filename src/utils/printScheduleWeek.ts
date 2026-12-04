@@ -139,24 +139,55 @@ export function printScheduleWeekHtml(params: {
   <meta charset="utf-8" />
   <title>${titlePrefix} — ${week.label}</title>
   <style>
-    @page { size: landscape; margin: 12mm; }
-    body { font-family: Arial, Helvetica, sans-serif; color: #1e293b; margin: 0; padding: 16px; }
-    .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #0f766e; padding-bottom: 8px; margin-bottom: 14px; }
+    @page { size: landscape; margin: 10mm; }
+    * {
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+      color-adjust: exact !important;
+      box-sizing: border-box;
+    }
+    html, body {
+      font-family: Arial, Helvetica, sans-serif;
+      color: #1e293b;
+      margin: 0;
+      padding: 16px;
+      background: #ffffff !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      border-bottom: 3px solid #0f766e !important;
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+    }
     h1 { font-size: 18px; margin: 0 0 4px 0; color: #0f172a; }
     .meta { font-size: 12px; color: #475569; }
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
-    th, td { border: 1px solid #cbd5e1; padding: 7px 6px; text-align: center; }
-    th { background: #1e3a5f; color: #ffffff; font-weight: bold; }
-    td.name { text-align: left; font-weight: bold; }
-    td.folga { background: #d1fae5; color: #065f46; font-weight: bold; }
-    td.half-morning { background: #e0f2fe; color: #075985; font-weight: bold; }
-    td.half-afternoon { background: #f3e8ff; color: #6b21a8; font-weight: bold; }
-    td.dsr { background: #fef3c7; color: #92400e; font-weight: bold; }
-    td.cohab { background: #fee2e2; color: #b91c1c; font-weight: bold; }
-    .cohab-tag { font-size: 10px; font-weight: 900; color: #991b1b; letter-spacing: 0.5px; margin-top: 2px; }
-    .sub { font-size: 10px; opacity: 0.8; }
+    th, td { border: 1px solid #cbd5e1 !important; padding: 8px 6px; text-align: center; }
+    th { background-color: #1e3a5f !important; color: #ffffff !important; font-weight: bold; }
+    tbody tr:nth-child(even) td { background-color: #f8fafc !important; }
+    td.name { text-align: left; font-weight: bold; color: #0f172a; }
+    td.folga { background-color: #d1fae5 !important; color: #065f46 !important; font-weight: bold; }
+    td.half-morning { background-color: #e0f2fe !important; color: #075985 !important; font-weight: bold; }
+    td.half-afternoon { background-color: #f3e8ff !important; color: #6b21a8 !important; font-weight: bold; }
+    td.dsr { background-color: #fef3c7 !important; color: #92400e !important; font-weight: bold; }
+    td.cohab { background-color: #fee2e2 !important; color: #b91c1c !important; font-weight: bold; }
+    .cohab-tag { font-size: 10px; font-weight: 900; color: #991b1b !important; letter-spacing: 0.5px; margin-top: 2px; }
+    .sub { font-size: 10px; opacity: 0.85; }
     .footer { margin-top: 12px; font-size: 11px; color: #64748b; display: flex; justify-content: space-between; }
-    @media print { .no-print { display: none; } body { padding: 0; } }
+    @media print {
+      .no-print { display: none !important; }
+      html, body { padding: 0; margin: 0; }
+      th { background-color: #1e3a5f !important; color: #ffffff !important; }
+      td.folga { background-color: #d1fae5 !important; color: #065f46 !important; }
+      td.half-morning { background-color: #e0f2fe !important; color: #075985 !important; }
+      td.half-afternoon { background-color: #f3e8ff !important; color: #6b21a8 !important; }
+      td.dsr { background-color: #fef3c7 !important; color: #92400e !important; }
+      td.cohab { background-color: #fee2e2 !important; color: #b91c1c !important; }
+    }
   </style>
 </head>
 <body>
