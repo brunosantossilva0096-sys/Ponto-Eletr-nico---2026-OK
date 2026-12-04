@@ -37,11 +37,45 @@ export function isEmployeeInactive(emp?: Employee | null): boolean {
   return Boolean(cs && cs._inactive === true);
 }
 
+export type VacationPeriodType = 'full' | 'first_half' | 'second_half' | 'custom';
+
 export interface EmployeeVacation {
   id: string;
   employeeId: string;
   month: number; // 0..11 (0 = Janeiro)
   year: number;
+  period?: VacationPeriodType; // 'full' (mês todo), 'first_half' (01 a 15), 'second_half' (16 ao fim), 'custom' (startDate..endDate)
+  startDate?: string; // YYYY-MM-DD (usado em 'custom')
+  endDate?: string; // YYYY-MM-DD (usado em 'custom')
+}
+
+export function isDateInVacation(vac: EmployeeVacation, dateStr: string): boolean {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const period = vac.period || 'full';
+  if (period === 'custom') {
+    if (!vac.startDate || !vac.endDate) return false;
+    return dateStr >= vac.startDate && dateStr <= vac.endDate;
+  }
+  const [yStr, mStr, dStr] = dateStr.split('-');
+  const y = Number(yStr);
+  const m0 = Number(mStr) - 1;
+  const d = Number(dStr);
+  if (y !== vac.year || m0 !== vac.month) return false;
+  if (period === 'first_half') return d >= 1 && d <= 15;
+  if (period === 'second_half') return d >= 16;
+  return true;
+}
+
+export function formatVacationPeriodLabel(vac: EmployeeVacation, monthName: string): string {
+  const period = vac.period || 'full';
+  if (period === 'first_half') return `${monthName}/${vac.year} — 1ª Quinzena (01 a 15)`;
+  if (period === 'second_half') return `${monthName}/${vac.year} — 2ª Quinzena (16 ao fim)`;
+  if (period === 'custom' && vac.startDate && vac.endDate) {
+    const s = vac.startDate.split('-').reverse().join('/');
+    const e = vac.endDate.split('-').reverse().join('/');
+    return `${s} a ${e} (Personalizado)`;
+  }
+  return `${monthName}/${vac.year} — Mês Completo`;
 }
 
 export type InternalHalfOffType = 'morning' | 'afternoon' | 'full' | 'work';
@@ -226,7 +260,7 @@ function getCachedMonthSchedule(
 ): SolverResult {
   const vacationIds = new Set(
     (cfg.vacations || [])
-      .filter((v) => v.year === year && v.month === monthIndex0)
+      .filter((v) => v.year === year && v.month === monthIndex0 && (!v.period || v.period === 'full'))
       .map((v) => v.employeeId)
   );
   const activeEmps = cfg.employees.filter((e) => !e.disabled && !vacationIds.has(e.id));
@@ -335,9 +369,9 @@ export function resolveEmployeeDayFrom5x2(
   const dt = new Date(year, month0, day);
   const dow = dt.getDay(); // 0=Dom, 1=Seg..6=Sab
 
-  // Se o colaborador está de férias neste mês/ano, não é dia de trabalho
+  // Se o colaborador está de férias nesta data (mês completo, quinzena ou período personalizado), não é dia de trabalho
   const isOnVacation = (cfg.vacations || []).some(
-    (v) => v.employeeId === schedEmp.id && v.year === year && v.month === month0
+    (v) => v.employeeId === schedEmp.id && isDateInVacation(v, dateStr)
   );
   if (isOnVacation) {
     return {

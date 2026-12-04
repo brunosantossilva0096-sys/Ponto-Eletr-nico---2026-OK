@@ -9,7 +9,11 @@ import {
   WeekAssignment,
   WeekRange,
 } from './scheduleSolver5x2';
-import { InternalHalfOffMap } from './companyRules';
+import {
+  EmployeeVacation,
+  InternalHalfOffMap,
+  isDateInVacation,
+} from './companyRules';
 
 export function printScheduleWeekHtml(params: {
   week: WeekRange;
@@ -22,6 +26,7 @@ export function printScheduleWeekHtml(params: {
   titlePrefix?: string;
   scheduleMode?: 'normal' | 'interna';
   internalHalfOffs?: InternalHalfOffMap;
+  vacations?: EmployeeVacation[];
 }) {
   const {
     week,
@@ -33,6 +38,7 @@ export function printScheduleWeekHtml(params: {
     companyCnpj,
     scheduleMode = 'normal',
     internalHalfOffs,
+    vacations = [],
     titlePrefix = scheduleMode === 'interna' ? 'Escala Interna 5x2' : 'Escala 5x2 Vigente',
   } = params;
 
@@ -66,6 +72,11 @@ export function printScheduleWeekHtml(params: {
         s.breakStart && s.breakStart !== '-' ? `${s.workStart}–${s.breakStart}` : s.workStart;
 
       const weekdayCells = ALL_WEEKDAYS.map((d) => {
+        const dayIso = week.datesByDow[d] || '';
+        const isVacDay = vacations.some((v) => v.employeeId === emp.id && isDateInVacation(v, dayIso));
+        if (isVacDay) {
+          return `<td class="ferias">FÉRIAS</td>`;
+        }
         const internalOv =
           scheduleMode === 'interna'
             ? internalHalfOffs?.[week.weekKey]?.[emp.id]?.[d]
@@ -87,6 +98,8 @@ export function printScheduleWeekHtml(params: {
         return `<td><div>${s.workStart}–${s.workEnd}</div><div class="sub">Int. ${s.breakStart}–${s.breakEnd}</div></td>`;
       }).join('');
 
+      const satDayIso = week.datesByDow[6] || '';
+      const isSatVac = vacations.some((v) => v.employeeId === emp.id && isDateInVacation(v, satDayIso));
       const satInternal =
         scheduleMode === 'interna'
           ? internalHalfOffs?.[week.weekKey]?.[emp.id]?.[6]
@@ -98,8 +111,9 @@ export function printScheduleWeekHtml(params: {
           ? false
           : satOff;
       const satTag = !effectiveSatOff && !satInternal ? getDayCoverageTag(emp, 6, assignment, employees) : null;
-      const satCell =
-        satInternal === 'morning'
+      const satCell = isSatVac
+        ? `<td class="ferias">FÉRIAS</td>`
+        : satInternal === 'morning'
           ? `<td class="half-morning"><div>½ FOLGA MANHÃ</div><div class="sub">Trab: Tarde</div></td>`
           : satInternal === 'afternoon'
           ? `<td class="half-afternoon"><div>½ FOLGA TARDE</div><div class="sub">Trab: ${s.saturdayStart}–${s.saturdayEnd}</div></td>`
@@ -168,9 +182,10 @@ export function printScheduleWeekHtml(params: {
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     th, td { border: 1px solid #cbd5e1 !important; padding: 8px 6px; text-align: center; }
     th { background-color: #1e3a5f !important; color: #ffffff !important; font-weight: bold; }
-    tbody tr:nth-child(even) td:not(.folga):not(.half-morning):not(.half-afternoon):not(.dsr):not(.cohab) { background-color: #f8fafc !important; }
+    tbody tr:nth-child(even) td:not(.folga):not(.half-morning):not(.half-afternoon):not(.dsr):not(.cohab):not(.ferias) { background-color: #f8fafc !important; }
     td.name { text-align: left; font-weight: bold; color: #0f172a; }
     tbody tr td.folga { background-color: #d1fae5 !important; color: #065f46 !important; font-weight: bold; }
+    tbody tr td.ferias { background-color: #ffedd5 !important; color: #9a3412 !important; font-weight: bold; }
     tbody tr td.half-morning { background-color: #e0f2fe !important; color: #075985 !important; font-weight: bold; }
     tbody tr td.half-afternoon { background-color: #f3e8ff !important; color: #6b21a8 !important; font-weight: bold; }
     tbody tr td.dsr { background-color: #fef3c7 !important; color: #92400e !important; font-weight: bold; }
@@ -183,6 +198,7 @@ export function printScheduleWeekHtml(params: {
       html, body { padding: 0; margin: 0; }
       th { background-color: #1e3a5f !important; color: #ffffff !important; }
       tbody tr td.folga { background-color: #d1fae5 !important; color: #065f46 !important; }
+      tbody tr td.ferias { background-color: #ffedd5 !important; color: #9a3412 !important; }
       tbody tr td.half-morning { background-color: #e0f2fe !important; color: #075985 !important; }
       tbody tr td.half-afternoon { background-color: #f3e8ff !important; color: #6b21a8 !important; }
       tbody tr td.dsr { background-color: #fef3c7 !important; color: #92400e !important; }

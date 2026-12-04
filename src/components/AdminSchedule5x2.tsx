@@ -61,15 +61,18 @@ import {
 import {
   EmployeeVacation,
   extractCloudSchedule5x2FromEmployees,
+  formatVacationPeriodLabel,
   getCompanyScheduleStorageKey,
   InternalHalfOffMap,
   InternalHalfOffType,
+  isDateInVacation,
   isEmployeeInactive,
   loadCompanyRules,
   saveCloudSchedule5x2,
   saveCompanyRules,
   SCHEDULE_STORAGE_KEY_PREFIX,
   StoredSchedule5x2Config,
+  VacationPeriodType,
 } from '../utils/companyRules';
 import { toLocalDateStr } from '../utils/dateUtils';
 import { exportControleJornadaPDF } from '../utils/pdfControleJornada';
@@ -277,6 +280,9 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
   const [vacEmpId, setVacEmpId] = useState<string>(initial.employees[0]?.id || '');
   const [vacMonth, setVacMonth] = useState<number>(now.getMonth());
   const [vacYear, setVacYear] = useState<number>(now.getFullYear());
+  const [vacPeriod, setVacPeriod] = useState<VacationPeriodType>('full');
+  const [vacStartDate, setVacStartDate] = useState<string>('');
+  const [vacEndDate, setVacEndDate] = useState<string>('');
   const [cloudSyncStatus, setCloudSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [cloudReadyToSave, setCloudReadyToSave] = useState<boolean>(false);
 
@@ -483,11 +489,17 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     });
   };
 
-  // Exclui colaboradores de férias no mês/ano selecionado de todo o cálculo da escala
+  // Exclui colaboradores de férias (mês completo) do cálculo da escala do mês;
+  // férias quinzenais ou por período personalizado marcam FÉRIAS apenas nos dias correspondentes
   const vacationEmployeeIdsForMonth = useMemo(() => {
     return new Set(
       vacations
-        .filter((v) => v.year === selectedYear && v.month === selectedMonth)
+        .filter(
+          (v) =>
+            v.year === selectedYear &&
+            v.month === selectedMonth &&
+            (!v.period || v.period === 'full')
+        )
         .map((v) => v.employeeId)
     );
   }, [vacations, selectedYear, selectedMonth]);
@@ -1821,6 +1833,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       companyCnpj: activeCompany?.cnpj,
       scheduleMode,
       internalHalfOffs: resolvedInternalByWeek,
+      vacations,
     });
   };
 
@@ -2719,6 +2732,10 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                   </td>
                                   {ALL_WEEKDAYS.map((d) => {
                                     const baseIsOff = offDay === d;
+                                    const iso = week.datesByDow[d];
+                                    const isVacDay = vacations.some(
+                                      (v) => v.employeeId === emp.id && isDateInVacation(v, iso)
+                                    );
                                     const internalOverride =
                                       scheduleMode === 'interna'
                                         ? resolvedInternalByWeek[week.weekKey]?.[emp.id]?.[d]
@@ -2734,9 +2751,8 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                           internalOverride === 'afternoon'
                                         ? false
                                         : baseIsOff;
-                                    const iso = week.datesByDow[d];
                                     const covTag =
-                                      !isOff && !internalOverride
+                                      !isVacDay && !isOff && !internalOverride
                                         ? getDayCoverageTag(emp, d, assign, activeEmployeesForMonth)
                                         : null;
                                     const afternoonLabel =
@@ -2750,24 +2766,29 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                     return (
                                       <td
                                         key={d}
-                                        onClick={() =>
-                                          scheduleMode === 'interna'
-                                            ? handleCycleInternalCell(
-                                                week.weekKey,
-                                                emp.id,
-                                                d,
-                                                internalOverride
-                                              )
-                                            : handleToggleCellManualOff(week.weekKey, emp.id, d)
-                                        }
+                                        onClick={() => {
+                                          if (isVacDay) return;
+                                          if (scheduleMode === 'interna') {
+                                            handleCycleInternalCell(
+                                              week.weekKey,
+                                              emp.id,
+                                              d,
+                                              internalOverride
+                                            );
+                                          } else {
+                                            handleToggleCellManualOff(week.weekKey, emp.id, d);
+                                          }
+                                        }}
                                         title={
-                                          scheduleMode === 'interna'
+                                          isVacDay
+                                            ? `${emp.name} está de FÉRIAS nesta data`
+                                            : scheduleMode === 'interna'
                                             ? `Escala Interna${isInternalManual ? ' (Trava Manual)' : ' (Automático)'}: clique para alternar (½ Manhã → ½ Tarde → Folga → Trabalha → Automático)`
                                             : isOff && isManual
                                             ? 'Clique para remover folga manual e voltar ao automático'
                                             : `Clique para definir FOLGA manual de ${emp.name} nesta ${WEEKDAY_LABELS[d]} | Intervalo: ${empShift.breakStart}–${empShift.breakEnd}`
                                         }
-                                        className={`py-2 px-1.5 text-center cursor-pointer select-none ${
+                                        className={`py-2 px-1.5 text-center ${isVacDay ? '' : 'cursor-pointer'} select-none ${
                                           isSelectedStartDay(iso)
                                             ? 'bg-emerald-50/70'
                                             : isDayBeforeStart(iso)
@@ -2775,7 +2796,11 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                             : ''
                                         }`}
                                       >
-                                        {internalOverride === 'morning' ? (
+                                        {isVacDay ? (
+                                          <span className="inline-block px-2.5 py-1 rounded-lg bg-orange-100 text-orange-800 border border-orange-300 font-bold text-[11px]">
+                                            FÉRIAS
+                                          </span>
+                                        ) : internalOverride === 'morning' ? (
                                           <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-sky-100 text-sky-800 border border-sky-300 font-bold text-[10px] leading-tight">
                                             <span className="inline-flex items-center gap-0.5">
                                               {isInternalManual && <Lock size={9} />} ½ FOLGA MANHÃ
@@ -2821,6 +2846,10 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                     );
                                   })}
                                   {(() => {
+                                    const satIso = week.datesByDow[6];
+                                    const isSatVac = vacations.some(
+                                      (v) => v.employeeId === emp.id && isDateInVacation(v, satIso)
+                                    );
                                     const satInternal =
                                       scheduleMode === 'interna'
                                         ? resolvedInternalByWeek[week.weekKey]?.[emp.id]?.[6]
@@ -2838,30 +2867,39 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                         : satOff;
                                     return (
                                       <td
-                                        onClick={() =>
-                                          scheduleMode === 'interna'
-                                            ? handleCycleInternalCell(
-                                                week.weekKey,
-                                                emp.id,
-                                                6,
-                                                satInternal
-                                              )
-                                            : handleToggleCellManualOff(week.weekKey, emp.id, 6)
-                                        }
+                                        onClick={() => {
+                                          if (isSatVac) return;
+                                          if (scheduleMode === 'interna') {
+                                            handleCycleInternalCell(
+                                              week.weekKey,
+                                              emp.id,
+                                              6,
+                                              satInternal
+                                            );
+                                          } else {
+                                            handleToggleCellManualOff(week.weekKey, emp.id, 6);
+                                          }
+                                        }}
                                         title={
-                                          scheduleMode === 'interna'
+                                          isSatVac
+                                            ? `${emp.name} está de FÉRIAS nesta data`
+                                            : scheduleMode === 'interna'
                                             ? 'Escala Interna: clique para alternar (½ Manhã → ½ Tarde → Folga → Trabalha → Automático)'
                                             : 'Clique para fixar/alternar folga manual no Sábado nesta semana'
                                         }
-                                        className={`py-2 px-1.5 text-center cursor-pointer select-none ${
-                                          isSelectedStartDay(week.datesByDow[6])
+                                        className={`py-2 px-1.5 text-center ${isSatVac ? '' : 'cursor-pointer'} select-none ${
+                                          isSelectedStartDay(satIso)
                                             ? 'bg-emerald-50/70'
-                                            : isDayBeforeStart(week.datesByDow[6])
+                                            : isDayBeforeStart(satIso)
                                             ? 'opacity-35'
                                             : ''
                                         }`}
                                       >
-                                        {satInternal === 'morning' ? (
+                                        {isSatVac ? (
+                                          <span className="inline-block px-2.5 py-1 rounded-lg bg-orange-100 text-orange-800 border border-orange-300 font-bold text-[11px]">
+                                            FÉRIAS
+                                          </span>
+                                        ) : satInternal === 'morning' ? (
                                           <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-sky-100 text-sky-800 border border-sky-300 font-bold text-[10px] leading-tight">
                                             <span className="inline-flex items-center gap-0.5">
                                               {isSatInternalManual && <Lock size={9} />} ½ FOLGA MANHÃ
@@ -3860,7 +3898,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                 Férias de Funcionários
               </h3>
               <span className="text-xs text-industrial-muted">
-                Funcionários de férias são excluídos automaticamente do cálculo e da escala no mês selecionado
+                Cadastre férias de mês completo, quinzenal (1ª ou 2ª quinzena) ou por período personalizado
               </span>
             </div>
 
@@ -3869,11 +3907,23 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                 e.preventDefault();
                 const targetEmpId = vacEmpId || employees[0]?.id;
                 if (!targetEmpId) return;
+                if (vacPeriod === 'custom') {
+                  if (!vacStartDate || !vacEndDate || vacEndDate < vacStartDate) {
+                    alert('Informe uma data inicial e final válida para o período personalizado.');
+                    return;
+                  }
+                }
                 const alreadyExists = vacations.some(
-                  (v) => v.employeeId === targetEmpId && v.month === vacMonth && v.year === vacYear
+                  (v) =>
+                    v.employeeId === targetEmpId &&
+                    v.month === vacMonth &&
+                    v.year === vacYear &&
+                    (v.period || 'full') === vacPeriod &&
+                    (vacPeriod !== 'custom' ||
+                      (v.startDate === vacStartDate && v.endDate === vacEndDate))
                 );
                 if (alreadyExists) {
-                  alert('Este colaborador já possui férias cadastradas para este mês/ano.');
+                  alert('Este colaborador já possui férias cadastradas para este período.');
                   return;
                 }
                 setVacations((prev) => [
@@ -3883,10 +3933,14 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                     employeeId: targetEmpId,
                     month: vacMonth,
                     year: vacYear,
+                    period: vacPeriod,
+                    ...(vacPeriod === 'custom'
+                      ? { startDate: vacStartDate, endDate: vacEndDate }
+                      : {}),
                   },
                 ]);
               }}
-              className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
+              className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end"
             >
               <div>
                 <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
@@ -3906,33 +3960,77 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
-                  Mês
+                  Período
                 </label>
                 <select
-                  value={vacMonth}
-                  onChange={(e) => setVacMonth(Number(e.target.value))}
+                  value={vacPeriod}
+                  onChange={(e) => setVacPeriod(e.target.value as VacationPeriodType)}
                   className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
                 >
-                  {MONTH_NAMES.map((m, idx) => (
-                    <option key={m} value={idx}>
-                      {m}
-                    </option>
-                  ))}
+                  <option value="full">Mês Completo (01 ao fim)</option>
+                  <option value="first_half">1ª Quinzena (01 a 15)</option>
+                  <option value="second_half">2ª Quinzena (16 ao fim)</option>
+                  <option value="custom">Personalizado (Datas)</option>
                 </select>
               </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
-                  Ano
-                </label>
-                <input
-                  type="number"
-                  min={2024}
-                  max={2040}
-                  value={vacYear}
-                  onChange={(e) => setVacYear(Number(e.target.value) || now.getFullYear())}
-                  className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
-                />
-              </div>
+              {vacPeriod === 'custom' ? (
+                <>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
+                      Início das Férias
+                    </label>
+                    <input
+                      type="date"
+                      value={vacStartDate}
+                      onChange={(e) => setVacStartDate(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
+                      Fim das Férias
+                    </label>
+                    <input
+                      type="date"
+                      value={vacEndDate}
+                      onChange={(e) => setVacEndDate(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
+                      Mês
+                    </label>
+                    <select
+                      value={vacMonth}
+                      onChange={(e) => setVacMonth(Number(e.target.value))}
+                      className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
+                    >
+                      {MONTH_NAMES.map((m, idx) => (
+                        <option key={m} value={idx}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
+                      Ano
+                    </label>
+                    <input
+                      type="number"
+                      min={2024}
+                      max={2040}
+                      value={vacYear}
+                      onChange={(e) => setVacYear(Number(e.target.value) || now.getFullYear())}
+                      className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
+                    />
+                  </div>
+                </>
+              )}
               <button
                 type="submit"
                 className="px-4 py-2 rounded-lg bg-cyber-emerald text-white text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-opacity-90 h-[34px]"
@@ -3947,7 +4045,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                   <thead>
                     <tr className="bg-industrial-bg border-b border-industrial-border text-industrial-muted">
                       <th className="text-left py-2.5 px-4 font-semibold">Funcionário</th>
-                      <th className="text-center py-2.5 px-4 font-semibold">Mês/Ano</th>
+                      <th className="text-center py-2.5 px-4 font-semibold">Período de Férias</th>
                       <th className="text-right py-2.5 px-4 font-semibold">Ação</th>
                     </tr>
                   </thead>
@@ -3960,7 +4058,9 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                             {emp ? emp.name : vac.employeeId}
                           </td>
                           <td className="py-2.5 px-4 text-center font-medium text-industrial-text">
-                            {MONTH_NAMES[vac.month]}/{vac.year}
+                            <span className="inline-block px-2.5 py-0.5 rounded-full bg-orange-50 text-orange-800 border border-orange-200 font-semibold text-[11px]">
+                              {formatVacationPeriodLabel(vac, MONTH_NAMES[vac.month])}
+                            </span>
                           </td>
                           <td className="py-2.5 px-4 text-right">
                             <button
