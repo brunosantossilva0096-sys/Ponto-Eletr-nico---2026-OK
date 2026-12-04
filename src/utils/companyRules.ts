@@ -58,7 +58,6 @@ export interface StoredSchedule5x2Config {
   manualOverrides?: ManualWeekOverrides;
   vacations?: EmployeeVacation[];
   internalHalfOffs?: InternalHalfOffMap;
-  internalManualOverrides?: InternalHalfOffMap;
   updatedAt?: string;
 }
 
