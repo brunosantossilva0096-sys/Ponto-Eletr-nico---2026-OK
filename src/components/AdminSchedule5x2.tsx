@@ -660,8 +660,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
         const hasManualFull = manualVals.includes('full');
         const hasManualMorning = manualVals.includes('morning');
         const hasManualAfternoon = manualVals.includes('afternoon');
-        const hasManualWorkOnly =
-          manualVals.includes('work') && !hasManualFull && !hasManualMorning && !hasManualAfternoon;
+        const hasManualWork = manualVals.includes('work');
 
         const baseOff = assign?.offDayByEmployee?.[emp.id] ?? 0;
         const eligibleDays = (emp.allowedDays || [1, 2, 3, 4, 5]).filter(
@@ -672,7 +671,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
         let chosenMorning: Weekday | null = null;
         let chosenAfternoon: Weekday | null = null;
 
-        if (!hasManualFull && !hasManualWorkOnly) {
+        if (!hasManualFull && !hasManualWork) {
           if (!hasManualMorning) {
             const avail = pool.filter((d) => !empMap[d]);
             const candidates = (avail.length > 0 ? avail : pool).sort(
@@ -4687,9 +4686,56 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
             </div>
             <div className="p-5 space-y-4 text-xs">
               <p className="text-[11px] text-industrial-muted">
-                Escolha em qual dia fica a <strong>½ Folga Manhã</strong> e em qual dia fica a{' '}
-                <strong>½ Folga Tarde</strong> (se escolher o mesmo dia nos dois, vira Folga Inteira; se escolher Nenhuma nos dois, fica Sem Folga).
+                Escolha o dia da <strong>½ Folga Manhã</strong> e/ou da <strong>½ Folga Tarde</strong>.
+                Para dar <strong>só meia folga</strong> na semana, deixe um dos dois como <strong>Nenhuma</strong>.
               </p>
+
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSplitOffModal((prev) =>
+                      prev ? { ...prev, morningDay: prev.morningDay || prev.afternoonDay || 1, afternoonDay: 0 } : null
+                    )
+                  }
+                  className="px-2.5 py-1 rounded-md border border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 font-bold text-[11px]"
+                >
+                  Só ½ Manhã
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSplitOffModal((prev) =>
+                      prev ? { ...prev, morningDay: 0, afternoonDay: prev.afternoonDay || prev.morningDay || 1 } : null
+                    )
+                  }
+                  className="px-2.5 py-1 rounded-md border border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100 font-bold text-[11px]"
+                >
+                  Só ½ Tarde
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSplitOffModal((prev) => {
+                      if (!prev) return null;
+                      const d = prev.morningDay || prev.afternoonDay || 1;
+                      return { ...prev, morningDay: d, afternoonDay: d };
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-bold text-[11px]"
+                >
+                  Folga Inteira
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSplitOffModal((prev) => (prev ? { ...prev, morningDay: 0, afternoonDay: 0 } : null))
+                  }
+                  className="px-2.5 py-1 rounded-md border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 font-bold text-[11px]"
+                >
+                  Sem Folga
+                </button>
+              </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
