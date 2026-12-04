@@ -344,6 +344,14 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
   const [internalManualOverrides, setInternalManualOverrides] = useState<InternalHalfOffMap>(
     initial.internalManualOverrides || {}
   );
+  const [splitOffModal, setSplitOffModal] = useState<{
+    weekKey: string;
+    weekLabel: string;
+    empId: string;
+    empName: string;
+    morningDay: number; // 0 = nenhuma, 1..6 = Seg..Sáb
+    afternoonDay: number; // 0 = nenhuma, 1..6 = Seg..Sáb
+  } | null>(null);
 
   useEffect(() => {
     if (!dbLoaded && effectiveCompanyId) return;
@@ -807,6 +815,71 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       }
       return next;
     });
+  };
+
+  const openSplitOffModal = (weekKey: string, weekLabel: string, empId: string, empName: string) => {
+    const currentWeekMap = resolvedInternalByWeek[weekKey]?.[empId] || {};
+    let mDay = 0;
+    let aDay = 0;
+    for (const [dStr, mode] of Object.entries(currentWeekMap)) {
+      const d = Number(dStr);
+      if (mode === 'morning') mDay = d;
+      else if (mode === 'afternoon') aDay = d;
+      else if (mode === 'full') {
+        mDay = d;
+        aDay = d;
+      }
+    }
+    setSplitOffModal({
+      weekKey,
+      weekLabel,
+      empId,
+      empName,
+      morningDay: mDay,
+      afternoonDay: aDay,
+    });
+  };
+
+  const handleSaveSplitOffModal = () => {
+    if (!splitOffModal) return;
+    const { weekKey, empId, morningDay, afternoonDay } = splitOffModal;
+    setInternalManualOverrides((prev) => {
+      const next: InternalHalfOffMap = { ...prev };
+      const weekMap = { ...(next[weekKey] || {}) };
+      const empMap: Record<number, InternalHalfOffType> = {
+        1: 'work',
+        2: 'work',
+        3: 'work',
+        4: 'work',
+        5: 'work',
+        6: 'work',
+      };
+      if (morningDay > 0 && afternoonDay > 0 && morningDay === afternoonDay) {
+        empMap[morningDay] = 'full';
+      } else {
+        if (morningDay > 0) empMap[morningDay] = 'morning';
+        if (afternoonDay > 0) empMap[afternoonDay] = 'afternoon';
+      }
+      weekMap[empId] = empMap;
+      next[weekKey] = weekMap;
+      return next;
+    });
+    setSplitOffModal(null);
+  };
+
+  const handleResetEmpInternalWeekToAuto = (weekKey: string, empId: string) => {
+    setInternalManualOverrides((prev) => {
+      const next: InternalHalfOffMap = { ...prev };
+      const weekMap = { ...(next[weekKey] || {}) };
+      delete weekMap[empId];
+      if (Object.keys(weekMap).length === 0) {
+        delete next[weekKey];
+      } else {
+        next[weekKey] = weekMap;
+      }
+      return next;
+    });
+    setSplitOffModal(null);
   };
 
   const updateEmployeeWorkload = (empId: string, val: string) => {
@@ -2498,24 +2571,41 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                         empManVals.length > 0 &&
                                         empManVals.every((v) => v === 'work');
                                       return (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            handleToggleInternalNoOffWeek(week.weekKey, emp.id)
-                                          }
-                                          className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded border font-semibold transition-colors ${
-                                            isNoOff
-                                              ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
-                                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-amber-50 hover:text-amber-800 hover:border-amber-200'
-                                          }`}
-                                          title={
-                                            isNoOff
-                                              ? 'Sem folga nesta semana na Escala Interna (clique para restaurar folgas automáticas)'
-                                              : 'Retirar totalmente a folga deste colaborador nesta semana na Escala Interna'
-                                          }
-                                        >
-                                          {isNoOff ? 'Sem folga (restaurar)' : 'Tirar folga'}
-                                        </button>
+                                        <span className="inline-flex items-center gap-1 ml-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              openSplitOffModal(
+                                                week.weekKey,
+                                                week.label,
+                                                emp.id,
+                                                emp.name
+                                              )
+                                            }
+                                            className="text-[10px] px-1.5 py-0.5 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-semibold transition-colors"
+                                            title="Dividir a folga em ½ Manhã e ½ Tarde escolhendo os dias da semana"
+                                          >
+                                            Dividir folga
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleToggleInternalNoOffWeek(week.weekKey, emp.id)
+                                            }
+                                            className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold transition-colors ${
+                                              isNoOff
+                                                ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-amber-50 hover:text-amber-800 hover:border-amber-200'
+                                            }`}
+                                            title={
+                                              isNoOff
+                                                ? 'Sem folga nesta semana na Escala Interna (clique para restaurar folgas automáticas)'
+                                                : 'Retirar totalmente a folga deste colaborador nesta semana na Escala Interna'
+                                            }
+                                          >
+                                            {isNoOff ? 'Sem folga (restaurar)' : 'Tirar folga'}
+                                          </button>
+                                        </span>
                                       );
                                     })()}
                                   </td>
@@ -4572,6 +4662,108 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal Dividir Folga na Escala Interna */}
+      {splitOffModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-industrial-border w-full max-w-md overflow-hidden animate-fade-in">
+            <div className="p-4 border-b border-industrial-border bg-indigo-50 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm text-indigo-950">
+                  Dividir Folga — {splitOffModal.empName}
+                </h3>
+                <p className="text-[11px] text-indigo-700">{splitOffModal.weekLabel}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSplitOffModal(null)}
+                className="text-indigo-700 hover:text-indigo-950 text-sm font-bold px-2"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-xs">
+              <p className="text-[11px] text-industrial-muted">
+                Escolha em qual dia fica a <strong>½ Folga Manhã</strong> e em qual dia fica a{' '}
+                <strong>½ Folga Tarde</strong> (se escolher o mesmo dia nos dois, vira Folga Inteira; se escolher Nenhuma nos dois, fica Sem Folga).
+              </p>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-sky-800 mb-1">
+                    ½ Folga Manhã (folga de manhã)
+                  </label>
+                  <select
+                    value={splitOffModal.morningDay}
+                    onChange={(e) =>
+                      setSplitOffModal((prev) =>
+                        prev ? { ...prev, morningDay: Number(e.target.value) } : null
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-sky-200 bg-sky-50/40 font-semibold outline-none focus:border-indigo-500"
+                  >
+                    <option value={0}>Nenhuma</option>
+                    {ALL_OFF_DAYS.map((d) => (
+                      <option key={d} value={d}>
+                        {WEEKDAY_LABELS[d]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-purple-800 mb-1">
+                    ½ Folga Tarde (folga à tarde)
+                  </label>
+                  <select
+                    value={splitOffModal.afternoonDay}
+                    onChange={(e) =>
+                      setSplitOffModal((prev) =>
+                        prev ? { ...prev, afternoonDay: Number(e.target.value) } : null
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-purple-200 bg-purple-50/40 font-semibold outline-none focus:border-indigo-500"
+                  >
+                    <option value={0}>Nenhuma</option>
+                    {ALL_OFF_DAYS.map((d) => (
+                      <option key={d} value={d}>
+                        {WEEKDAY_LABELS[d]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-industrial-border gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleResetEmpInternalWeekToAuto(splitOffModal.weekKey, splitOffModal.empId)
+                  }
+                  className="px-3 py-2 rounded-lg border border-industrial-border bg-white text-industrial-muted hover:text-industrial-text font-semibold"
+                >
+                  Voltar ao Automático
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSplitOffModal(null)}
+                    className="px-3 py-2 rounded-lg border border-industrial-border bg-white font-semibold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveSplitOffModal}
+                    className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-bold hover:bg-indigo-700"
+                  >
+                    Aplicar Divisão
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}
