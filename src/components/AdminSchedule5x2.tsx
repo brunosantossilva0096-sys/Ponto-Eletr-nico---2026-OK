@@ -652,6 +652,8 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
         const hasManualFull = manualVals.includes('full');
         const hasManualMorning = manualVals.includes('morning');
         const hasManualAfternoon = manualVals.includes('afternoon');
+        const hasManualWorkOnly =
+          manualVals.includes('work') && !hasManualFull && !hasManualMorning && !hasManualAfternoon;
 
         const baseOff = assign?.offDayByEmployee?.[emp.id] ?? 0;
         const eligibleDays = (emp.allowedDays || [1, 2, 3, 4, 5]).filter(
@@ -662,7 +664,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
         let chosenMorning: Weekday | null = null;
         let chosenAfternoon: Weekday | null = null;
 
-        if (!hasManualFull) {
+        if (!hasManualFull && !hasManualWorkOnly) {
           if (!hasManualMorning) {
             const avail = pool.filter((d) => !empMap[d]);
             const candidates = (avail.length > 0 ? avail : pool).sort(
@@ -772,6 +774,37 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       solverResult.weeks.forEach((w) => {
         delete next[w.weekKey];
       });
+      return next;
+    });
+  };
+
+  const handleToggleInternalNoOffWeek = (weekKey: string, empId: string) => {
+    setInternalManualOverrides((prev) => {
+      const next: InternalHalfOffMap = { ...prev };
+      const weekMap = { ...(next[weekKey] || {}) };
+      const empMap = weekMap[empId] || {};
+      const vals = Object.values(empMap);
+      const isCurrentlyNoOff =
+        vals.length > 0 && vals.every((v) => v === 'work');
+
+      if (isCurrentlyNoOff) {
+        delete weekMap[empId];
+      } else {
+        weekMap[empId] = {
+          1: 'work',
+          2: 'work',
+          3: 'work',
+          4: 'work',
+          5: 'work',
+          6: 'work',
+        };
+      }
+
+      if (Object.keys(weekMap).length === 0) {
+        delete next[weekKey];
+      } else {
+        next[weekKey] = weekMap;
+      }
       return next;
     });
   };
@@ -2449,7 +2482,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                         Alterna
                                       </span>
                                     )}
-                                    {isManual && (
+                                    {isManual && scheduleMode === 'normal' && (
                                       <span
                                         className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold"
                                         title="Folga fixada manualmente nesta semana (clique na folga para voltar ao automático)"
@@ -2457,6 +2490,34 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                         Manual
                                       </span>
                                     )}
+                                    {scheduleMode === 'interna' && (() => {
+                                      const empManVals = Object.values(
+                                        internalManualOverrides[week.weekKey]?.[emp.id] || {}
+                                      );
+                                      const isNoOff =
+                                        empManVals.length > 0 &&
+                                        empManVals.every((v) => v === 'work');
+                                      return (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleToggleInternalNoOffWeek(week.weekKey, emp.id)
+                                          }
+                                          className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded border font-semibold transition-colors ${
+                                            isNoOff
+                                              ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-amber-50 hover:text-amber-800 hover:border-amber-200'
+                                          }`}
+                                          title={
+                                            isNoOff
+                                              ? 'Sem folga nesta semana na Escala Interna (clique para restaurar folgas automáticas)'
+                                              : 'Retirar totalmente a folga deste colaborador nesta semana na Escala Interna'
+                                          }
+                                        >
+                                          {isNoOff ? 'Sem folga (restaurar)' : 'Tirar folga'}
+                                        </button>
+                                      );
+                                    })()}
                                   </td>
                                   {hasGroupDistinction && (
                                     <td className="py-2.5 px-2 text-center">
