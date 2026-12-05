@@ -472,7 +472,10 @@ export const AdminPanel = ({
       work_days: workDays,
       weekly_hours: weeklyHours,
       schedule_type: scheduleType,
-      custom_schedule: customSchedule,
+      custom_schedule: {
+        ...(selectedEmployee?.custom_schedule || {}),
+        ...customSchedule,
+      },
     };
 
     let empId = null;

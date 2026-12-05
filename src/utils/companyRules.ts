@@ -98,23 +98,42 @@ export interface StoredSchedule5x2Config {
 
 /**
  * Extrai a configuração da Escala 5x2 salva na nuvem (Supabase) a partir do campo JSONB
- * `custom_schedule._schedule_5x2_config` dos funcionários da empresa selecionada.
+ * `custom_schedule._schedule_5x2_by_company[companyKey]` (ou legado `_schedule_5x2_config`)
+ * dos funcionários da empresa selecionada.
  */
 export function extractCloudSchedule5x2FromEmployees(
   emps: Employee[],
   companyId: string
 ): StoredSchedule5x2Config | null {
+  const companyKey = companyId || '__ALL__';
   const candidates = emps.filter((e) => (!companyId ? true : e.company_id === companyId));
   let best: StoredSchedule5x2Config | null = null;
   let bestTime = '';
 
   for (const emp of candidates) {
     const cs = emp.custom_schedule as any;
-    const cfg = cs?._schedule_5x2_config;
-    if (cfg && Array.isArray(cfg.employees) && Array.isArray(cfg.rules)) {
-      const t = cfg.updatedAt || '';
+    if (!cs || typeof cs !== 'object') continue;
+
+    // 1. Preferência: mapa separado por empresa (_schedule_5x2_by_company)
+    const byComp = cs._schedule_5x2_by_company;
+    const keyedCfg = byComp && typeof byComp === 'object' ? byComp[companyKey] : null;
+    if (keyedCfg && Array.isArray(keyedCfg.employees) && Array.isArray(keyedCfg.rules)) {
+      const t = keyedCfg.updatedAt || '';
       if (!best || t >= bestTime) {
-        best = cfg as StoredSchedule5x2Config;
+        best = keyedCfg as StoredSchedule5x2Config;
+        bestTime = t;
+      }
+      continue;
+    }
+
+    // 2. Compatibilidade com formato anterior (_schedule_5x2_config)
+    const legacyCfg = cs._schedule_5x2_config;
+    if (legacyCfg && Array.isArray(legacyCfg.employees) && Array.isArray(legacyCfg.rules)) {
+      // Se estamos buscando uma empresa específica, aceita o legado de funcionários dessa empresa;
+      // se estamos em "Todas as Empresas", só usa legado se não houver nenhum keyedCfg
+      const t = legacyCfg.updatedAt || '';
+      if (!best || t >= bestTime) {
+        best = legacyCfg as StoredSchedule5x2Config;
         bestTime = t;
       }
     }
@@ -124,17 +143,36 @@ export function extractCloudSchedule5x2FromEmployees(
 
 /**
  * Salva a configuração completa da Escala 5x2 na nuvem (Supabase), armazenando-a no JSONB
- * `custom_schedule._schedule_5x2_config` do primeiro funcionário âncora da empresa.
+ * `custom_schedule._schedule_5x2_by_company[companyKey]` do funcionário âncora da empresa.
  */
 export async function saveCloudSchedule5x2(
   emps: Employee[],
   companyId: string,
   config: StoredSchedule5x2Config
-): Promise<{ ok: boolean; error?: string; anchorId?: string; savedConfig?: StoredSchedule5x2Config }> {
-  const candidates = emps.filter((e) => (!companyId ? true : e.company_id === companyId));
-  const anchor = candidates[0];
+): Promise<{
+  ok: boolean;
+  error?: string;
+  anchorId?: string;
+  savedConfig?: StoredSchedule5x2Config;
+  nextCustomSchedule?: Record<string, any>;
+}> {
+  const companyKey = companyId || '__ALL__';
+  const candidates = emps
+    .filter((e) => (!companyId ? true : e.company_id === companyId))
+    .sort((a, b) => (a.id || '').localeCompare(b.id || ''));
+
+  // Reutiliza o mesmo funcionário que já possuía a configuração salva, se existir
+  const existingAnchor = candidates.find((e) => {
+    const cs = e.custom_schedule as any;
+    return Boolean(cs?._schedule_5x2_by_company?.[companyKey] || cs?._schedule_5x2_config);
+  });
+  const anchor = existingAnchor || candidates[0];
+
   if (!anchor) {
-    return { ok: false, error: 'Nenhum funcionário cadastrado nesta empresa para vincular o salvamento na nuvem.' };
+    return {
+      ok: false,
+      error: 'Nenhum funcionário cadastrado nesta empresa para vincular o salvamento na nuvem.',
+    };
   }
 
   const payloadConfig: StoredSchedule5x2Config = {
@@ -142,20 +180,51 @@ export async function saveCloudSchedule5x2(
     updatedAt: config.updatedAt || new Date().toISOString(),
   };
 
-  const nextCustomSchedule = {
-    ...(anchor.custom_schedule || {}),
-    _schedule_5x2_config: payloadConfig,
-  };
+  // Busca o custom_schedule mais recente no Supabase para nunca apagar outros campos/empresas
+  const { data: freshRow } = await supabase
+    .from('employees')
+    .select('custom_schedule')
+    .eq('id', anchor.id)
+    .maybeSingle();
 
-  const { error } = await supabase
+  const baseCustomSchedule =
+    (freshRow?.custom_schedule && typeof freshRow.custom_schedule === 'object'
+      ? freshRow.custom_schedule
+      : anchor.custom_schedule) || {};
+
+  const prevByCompany =
+    baseCustomSchedule._schedule_5x2_by_company &&
+    typeof baseCustomSchedule._schedule_5x2_by_company === 'object'
+      ? baseCustomSchedule._schedule_5x2_by_company
+      : {};
+
+  const nextCustomSchedule: Record<string, any> = {
+    ...baseCustomSchedule,
+    _schedule_5x2_by_company: {
+      ...prevByCompany,
+      [companyKey]: payloadConfig,
+    },
+  };
+  if (companyId) {
+    nextCustomSchedule._schedule_5x2_config = payloadConfig;
+  }
+
+  const { data: updatedRows, error } = await supabase
     .from('employees')
     .update({ custom_schedule: nextCustomSchedule })
-    .eq('id', anchor.id);
+    .eq('id', anchor.id)
+    .select('id');
 
   if (error) {
     return { ok: false, error: error.message };
   }
-  return { ok: true, anchorId: anchor.id, savedConfig: payloadConfig };
+  if (!updatedRows || updatedRows.length === 0) {
+    return {
+      ok: false,
+      error: 'Nenhuma linha atualizada no Supabase (verifique permissões RLS na tabela employees).',
+    };
+  }
+  return { ok: true, anchorId: anchor.id, savedConfig: payloadConfig, nextCustomSchedule };
 }
 
 export interface TimeBankAdjustment {

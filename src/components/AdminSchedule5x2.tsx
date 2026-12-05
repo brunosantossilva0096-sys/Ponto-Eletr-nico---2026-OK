@@ -222,6 +222,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
   const fileImportRef = useRef<HTMLInputElement>(null);
 
   const [companies, setCompanies] = useState<Company[]>([]);
+  const [allRawDbEmployees, setAllRawDbEmployees] = useState<Employee[]>([]);
   const [dbEmployees, setDbEmployees] = useState<Employee[]>([]);
   const [dbLoaded, setDbLoaded] = useState(false);
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>(loggedAdmin.company_id || '');
@@ -240,6 +241,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       const [{ data: compData }, { data: empData }] = await Promise.all([compQuery, empQuery]);
       if (compData) setCompanies(compData);
       if (empData) {
+        setAllRawDbEmployees(empData as Employee[]);
         setDbEmployees(empData.filter((e: Employee) => e.role !== 'Admin' && !isEmployeeInactive(e)));
       }
       setDbLoaded(true);
@@ -256,6 +258,11 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     if (!effectiveCompanyId) return dbEmployees;
     return dbEmployees.filter((e) => e.company_id === effectiveCompanyId);
   }, [dbEmployees, effectiveCompanyId]);
+
+  const companyCloudAnchorEmployees = useMemo(() => {
+    if (!effectiveCompanyId) return allRawDbEmployees;
+    return allRawDbEmployees.filter((e) => e.company_id === effectiveCompanyId);
+  }, [allRawDbEmployees, effectiveCompanyId]);
 
   const [subTab, setSubTab] = useState<'schedule' | 'conditions' | 'shifts' | 'audit'>('schedule');
   const [selectedYear, setSelectedYear] = useState<number>(now.getFullYear());
@@ -281,9 +288,32 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
   const [vacMonth, setVacMonth] = useState<number>(now.getMonth());
   const [vacYear, setVacYear] = useState<number>(now.getFullYear());
   const [vacPeriod, setVacPeriod] = useState<VacationPeriodType>('full');
-  const [vacStartDate, setVacStartDate] = useState<string>('');
-  const [vacEndDate, setVacEndDate] = useState<string>('');
+  const [vacStartDate, setVacStartDate] = useState<string>(
+    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
+  );
+  const [vacEndDate, setVacEndDate] = useState<string>(
+    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
+    ).padStart(2, '0')}`
+  );
+
+  const syncVacDatesFromPreset = (y: number, m0: number, p: VacationPeriodType) => {
+    if (p === 'custom') return;
+    const mm = String(m0 + 1).padStart(2, '0');
+    const lastDay = String(new Date(y, m0 + 1, 0).getDate()).padStart(2, '0');
+    if (p === 'first_half') {
+      setVacStartDate(`${y}-${mm}-01`);
+      setVacEndDate(`${y}-${mm}-15`);
+    } else if (p === 'second_half') {
+      setVacStartDate(`${y}-${mm}-16`);
+      setVacEndDate(`${y}-${mm}-${lastDay}`);
+    } else {
+      setVacStartDate(`${y}-${mm}-01`);
+      setVacEndDate(`${y}-${mm}-${lastDay}`);
+    }
+  };
   const [cloudSyncStatus, setCloudSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [cloudSyncError, setCloudSyncError] = useState<string>('');
   const [cloudReadyToSave, setCloudReadyToSave] = useState<boolean>(false);
 
   // Modal de filtro de período para PDF Controle de Jornada
@@ -360,11 +390,14 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
   } | null>(null);
 
   useEffect(() => {
-    if (!dbLoaded && effectiveCompanyId) return;
+    if (!dbLoaded) return;
     setCloudReadyToSave(false);
 
     // 1. Compara configuração salva na nuvem (Supabase) com localStorage e usa a mais recente
-    const cloudCfg = extractCloudSchedule5x2FromEmployees(companyDbEmployees, effectiveCompanyId);
+    const cloudCfg = extractCloudSchedule5x2FromEmployees(
+      companyCloudAnchorEmployees,
+      effectiveCompanyId
+    );
     let localRaw: StoredSchedule5x2Config | null = null;
     try {
       const rawStr = localStorage.getItem(getCompanyScheduleStorageKey(effectiveCompanyId));
@@ -431,6 +464,27 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     return () => clearTimeout(t);
   }, [effectiveCompanyId, dbLoaded]);
 
+  const persistCurrentScheduleToCloud = async (toStore: StoredSchedule5x2Config) => {
+    if (!dbLoaded || companyCloudAnchorEmployees.length === 0) return;
+    setCloudSyncStatus('saving');
+    setCloudSyncError('');
+    const res = await saveCloudSchedule5x2(companyCloudAnchorEmployees, effectiveCompanyId, toStore);
+    if (res.ok && res.anchorId && res.nextCustomSchedule) {
+      const applyUpdate = (list: Employee[]) =>
+        list.map((e) =>
+          e.id === res.anchorId
+            ? { ...e, custom_schedule: res.nextCustomSchedule as any }
+            : e
+        );
+      setAllRawDbEmployees(applyUpdate);
+      setDbEmployees(applyUpdate);
+      setCloudSyncStatus('saved');
+    } else {
+      setCloudSyncStatus('error');
+      setCloudSyncError(res.error || 'Falha ao salvar no Supabase');
+    }
+  };
+
   useEffect(() => {
     // Não sobrescreve localStorage nem nuvem enquanto a empresa selecionada ainda está carregando
     if (!cloudReadyToSave) return;
@@ -454,27 +508,11 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       // Ignora erro de quota
     }
 
-    if (!dbLoaded || companyDbEmployees.length === 0) return;
+    if (!dbLoaded || companyCloudAnchorEmployees.length === 0) return;
 
     setCloudSyncStatus('saving');
-    const timer = setTimeout(async () => {
-      const res = await saveCloudSchedule5x2(companyDbEmployees, effectiveCompanyId, toStore);
-      if (res.ok && res.anchorId && res.savedConfig) {
-        setDbEmployees((prev) =>
-          prev.map((e) =>
-            e.id === res.anchorId
-              ? {
-                  ...e,
-                  custom_schedule: {
-                    ...(e.custom_schedule || {}),
-                    _schedule_5x2_config: res.savedConfig,
-                  },
-                }
-              : e
-          )
-        );
-      }
-      setCloudSyncStatus(res.ok ? 'saved' : 'error');
+    const timer = setTimeout(() => {
+      persistCurrentScheduleToCloud(toStore);
     }, 350);
 
     return () => clearTimeout(timer);
@@ -1415,7 +1453,10 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
             break_end: empShift.breakEnd !== '-' ? empShift.breakEnd : null,
             work_end: empShift.workEnd || null,
             work_days: satActive ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5],
-            custom_schedule: customSchedulePayload,
+            custom_schedule: {
+              ...(dbMatch.custom_schedule || {}),
+              ...customSchedulePayload,
+            },
           })
           .eq('id', dbMatch.id);
 
@@ -2007,15 +2048,48 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                   ? 'bg-red-50 text-red-700 border-red-200'
                   : 'bg-slate-50 text-slate-600 border-slate-200'
               }`}
+              title={cloudSyncError || undefined}
             >
               {cloudSyncStatus === 'saved'
                 ? '☁ Salvo na nuvem (Supabase)'
                 : cloudSyncStatus === 'saving'
                 ? '☁ Salvando na nuvem...'
                 : cloudSyncStatus === 'error'
-                ? '⚠ Erro ao salvar na nuvem'
+                ? `⚠ Erro ao salvar na nuvem${cloudSyncError ? `: ${cloudSyncError}` : ''}`
                 : '☁ Sincronização na nuvem ativa'}
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                const payload: StoredSchedule5x2Config = {
+                  employees,
+                  rules,
+                  shift,
+                  policy,
+                  groups,
+                  groupConfigs,
+                  shiftProfiles,
+                  manualOverrides,
+                  vacations,
+                  internalManualOverrides,
+                  updatedAt: new Date().toISOString(),
+                };
+                try {
+                  localStorage.setItem(
+                    getCompanyScheduleStorageKey(effectiveCompanyId),
+                    JSON.stringify(payload)
+                  );
+                } catch {
+                  // ignora
+                }
+                persistCurrentScheduleToCloud(payload);
+              }}
+              disabled={!dbLoaded || cloudSyncStatus === 'saving'}
+              className="text-[11px] font-bold px-2.5 py-1 rounded-full border border-sky-300 bg-white text-sky-700 hover:bg-sky-50 disabled:opacity-50 flex items-center gap-1"
+              title="Forçar sincronização imediata da escala atual com o Supabase"
+            >
+              <Save size={11} /> Salvar na Nuvem
+            </button>
           </div>
           <p className="text-xs text-industrial-muted mt-1">
             100% configurável pelo site: clique em qualquer célula para fixar folga manual ou personalize grupos, turnos e regras nas abas ao lado.
@@ -3909,7 +3983,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                 if (!targetEmpId) return;
                 if (vacPeriod === 'custom') {
                   if (!vacStartDate || !vacEndDate || vacEndDate < vacStartDate) {
-                    alert('Informe uma data inicial e final válida para o período personalizado.');
+                    alert('Informe uma data inicial e final válida para o intervalo de férias.');
                     return;
                   }
                 }
@@ -3940,103 +4014,139 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                   },
                 ]);
               }}
-              className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end"
+              className="space-y-3"
             >
-              <div>
-                <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
-                  Funcionário
-                </label>
-                <select
-                  value={vacEmpId}
-                  onChange={(e) => setVacEmpId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
-                >
-                  {employees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.name} (Grupo {emp.group})
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+                <div>
+                  <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
+                    Funcionário
+                  </label>
+                  <select
+                    value={vacEmpId}
+                    onChange={(e) => setVacEmpId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
+                  >
+                    {employees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.name} (Grupo {emp.group})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
+                    Tipo de Férias
+                  </label>
+                  <select
+                    value={vacPeriod}
+                    onChange={(e) => {
+                      const nextP = e.target.value as VacationPeriodType;
+                      setVacPeriod(nextP);
+                      syncVacDatesFromPreset(vacYear, vacMonth, nextP);
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
+                  >
+                    <option value="full">Mês Completo (01 ao fim)</option>
+                    <option value="first_half">1ª Quinzena (01 a 15)</option>
+                    <option value="second_half">2ª Quinzena (16 ao fim)</option>
+                    <option value="custom">Intervalo de Datas (Início e Fim)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
+                    Mês de Referência
+                  </label>
+                  <select
+                    value={vacMonth}
+                    onChange={(e) => {
+                      const nextM = Number(e.target.value);
+                      setVacMonth(nextM);
+                      syncVacDatesFromPreset(vacYear, nextM, vacPeriod);
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
+                  >
+                    {MONTH_NAMES.map((m, idx) => (
+                      <option key={m} value={idx}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
+                    Ano
+                  </label>
+                  <input
+                    type="number"
+                    min={2024}
+                    max={2040}
+                    value={vacYear}
+                    onChange={(e) => {
+                      const nextY = Number(e.target.value) || now.getFullYear();
+                      setVacYear(nextY);
+                      syncVacDatesFromPreset(nextY, vacMonth, vacPeriod);
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
-                  Período
-                </label>
-                <select
-                  value={vacPeriod}
-                  onChange={(e) => setVacPeriod(e.target.value as VacationPeriodType)}
-                  className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
+
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+                <div>
+                  <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
+                    Data Inicial (Intervalo)
+                  </label>
+                  <input
+                    type="date"
+                    value={vacStartDate}
+                    onChange={(e) => {
+                      setVacStartDate(e.target.value);
+                      setVacPeriod('custom');
+                      if (e.target.value && /^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
+                        const [y, m] = e.target.value.split('-').map(Number);
+                        if (y && m) {
+                          setVacYear(y);
+                          setVacMonth(m - 1);
+                        }
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
+                    Data Final (Intervalo)
+                  </label>
+                  <input
+                    type="date"
+                    value={vacEndDate}
+                    onChange={(e) => {
+                      setVacEndDate(e.target.value);
+                      setVacPeriod('custom');
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
+                  />
+                </div>
+                <div className="flex items-center h-[34px]">
+                  {vacStartDate && vacEndDate && vacEndDate >= vacStartDate && (
+                    <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-orange-50 text-orange-800 border border-orange-200">
+                      Duração:{' '}
+                      {Math.round(
+                        (new Date(`${vacEndDate}T12:00:00`).getTime() -
+                          new Date(`${vacStartDate}T12:00:00`).getTime()) /
+                          86400000
+                      ) + 1}{' '}
+                      dia(s)
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-cyber-emerald text-white text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-opacity-90 h-[34px]"
                 >
-                  <option value="full">Mês Completo (01 ao fim)</option>
-                  <option value="first_half">1ª Quinzena (01 a 15)</option>
-                  <option value="second_half">2ª Quinzena (16 ao fim)</option>
-                  <option value="custom">Personalizado (Datas)</option>
-                </select>
+                  <Plus size={14} /> Adicionar Férias
+                </button>
               </div>
-              {vacPeriod === 'custom' ? (
-                <>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
-                      Início das Férias
-                    </label>
-                    <input
-                      type="date"
-                      value={vacStartDate}
-                      onChange={(e) => setVacStartDate(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
-                      Fim das Férias
-                    </label>
-                    <input
-                      type="date"
-                      value={vacEndDate}
-                      onChange={(e) => setVacEndDate(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
-                    />
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
-                      Mês
-                    </label>
-                    <select
-                      value={vacMonth}
-                      onChange={(e) => setVacMonth(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
-                    >
-                      {MONTH_NAMES.map((m, idx) => (
-                        <option key={m} value={idx}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-industrial-muted mb-1">
-                      Ano
-                    </label>
-                    <input
-                      type="number"
-                      min={2024}
-                      max={2040}
-                      value={vacYear}
-                      onChange={(e) => setVacYear(Number(e.target.value) || now.getFullYear())}
-                      className="w-full px-3 py-2 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald"
-                    />
-                  </div>
-                </>
-              )}
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-lg bg-cyber-emerald text-white text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-opacity-90 h-[34px]"
-              >
-                <Plus size={14} /> Adicionar Férias
-              </button>
             </form>
 
             {vacations.length > 0 && (
