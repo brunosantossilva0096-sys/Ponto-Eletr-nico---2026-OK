@@ -1336,8 +1336,24 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     }
   };
 
-  const handleSyncCompanyEmployees = () => {
-    const source = effectiveCompanyId ? companyDbEmployees : dbEmployees;
+  const handleSyncCompanyEmployees = async () => {
+    let empQuery = supabase.from('employees').select('*, companies(*)').order('name');
+    if (loggedAdmin.company_id) {
+      empQuery = empQuery.eq('company_id', loggedAdmin.company_id);
+    }
+    const { data: freshEmpData } = await empQuery;
+    let activeList = dbEmployees;
+    if (freshEmpData) {
+      setAllRawDbEmployees(freshEmpData as Employee[]);
+      activeList = (freshEmpData as Employee[]).filter(
+        (e) => e.role !== 'Admin' && !isEmployeeInactive(e)
+      );
+      setDbEmployees(activeList);
+    }
+
+    const source = effectiveCompanyId
+      ? activeList.filter((e) => e.company_id === effectiveCompanyId)
+      : activeList;
     if (source.length === 0) {
       alert('Nenhum colaborador cadastrado no banco para esta empresa.');
       return;
@@ -1721,14 +1737,46 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     reader.readAsText(file);
   };
 
-  const handlePullWorkloadFromEmployeesTab = () => {
+  const missingDbEmployeesCount = useMemo(() => {
     const source = effectiveCompanyId ? companyDbEmployees : dbEmployees;
+    return source.filter((dbE) => {
+      const dbNorm = dbE.name.trim().toLowerCase();
+      return !employees.some(
+        (e) =>
+          e.id === dbE.id ||
+          e.name.trim().toLowerCase() === dbNorm ||
+          dbNorm.startsWith(`${e.name.trim().toLowerCase()} `)
+      );
+    }).length;
+  }, [effectiveCompanyId, companyDbEmployees, dbEmployees, employees]);
+
+  const handlePullWorkloadFromEmployeesTab = async () => {
+    // Recarrega funcionários diretamente do Supabase para pegar cadastros recém-criados
+    let empQuery = supabase.from('employees').select('*, companies(*)').order('name');
+    if (loggedAdmin.company_id) {
+      empQuery = empQuery.eq('company_id', loggedAdmin.company_id);
+    }
+    const { data: freshEmpData } = await empQuery;
+    let activeList = dbEmployees;
+    if (freshEmpData) {
+      setAllRawDbEmployees(freshEmpData as Employee[]);
+      activeList = (freshEmpData as Employee[]).filter(
+        (e) => e.role !== 'Admin' && !isEmployeeInactive(e)
+      );
+      setDbEmployees(activeList);
+    }
+
+    const source = effectiveCompanyId
+      ? activeList.filter((e) => e.company_id === effectiveCompanyId)
+      : activeList;
+
     if (source.length === 0) {
-      alert('Nenhum colaborador encontrado na aba Funcionários para esta empresa.');
+      alert('Nenhum colaborador ativo encontrado na aba Funcionários para esta empresa.');
       return;
     }
 
     let matchedCount = 0;
+    const matchedDbIds = new Set<string>();
     const updated = employees.map((emp) => {
       const dbMatch = source.find(
         (d) =>
@@ -1738,15 +1786,36 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       );
       if (!dbMatch) return emp;
       matchedCount++;
+      matchedDbIds.add(dbMatch.id);
       const reg = extractRegisteredShift(dbMatch);
       return {
         ...emp,
+        id: dbMatch.id,
+        name: dbMatch.name,
         workloadSource: 'cadastro' as WorkloadSource,
         registeredShift: reg,
       };
     });
 
-    if (matchedCount === 0) {
+    // Adiciona automaticamente todos os novos funcionários cadastrados na aba Funcionários
+    const defaultGrp: GroupId = groups[0] || 'A';
+    const newlyAdded: ScheduleEmployeeConfig[] = source
+      .filter((d) => !matchedDbIds.has(d.id))
+      .map((d) => ({
+        id: d.id,
+        name: d.name,
+        group: defaultGrp,
+        offMode: '5x2' as EmployeeOffMode,
+        allowedDays: [1, 2, 3, 4, 5] as Weekday[],
+        alternateDays: false,
+        avoidRepeatPrevWeek: true,
+        shiftProfile: 'group',
+        workloadSource: 'cadastro' as WorkloadSource,
+        registeredShift: extractRegisteredShift(d),
+        note: d.role || '',
+      }));
+
+    if (matchedCount === 0 && newlyAdded.length > 0) {
       const fresh = buildConfigFromDbEmployees(source);
       setEmployees(
         fresh.employees.map((e) => ({
@@ -1754,12 +1823,22 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
           workloadSource: 'cadastro' as WorkloadSource,
         }))
       );
-      alert(`Importados ${fresh.employees.length} colaborador(es) da aba Funcionários com suas cargas horárias cadastradas.`);
+      alert(
+        `Importados ${fresh.employees.length} colaborador(es) da aba Funcionários com suas cargas horárias cadastradas.`
+      );
       return;
     }
 
-    setEmployees(updated);
-    alert(`Carga horária de ${matchedCount} colaborador(es) atualizada a partir da aba Funcionários!`);
+    setEmployees([...updated, ...newlyAdded]);
+    if (newlyAdded.length > 0) {
+      alert(
+        `Sincronizado com a aba Funcionários: ${newlyAdded.length} novo(s) colaborador(es) adicionado(s) e ${matchedCount} atualizado(s)!`
+      );
+    } else {
+      alert(
+        `Carga horária de ${matchedCount} colaborador(es) atualizada a partir da aba Funcionários (nenhum novo colaborador pendente).`
+      );
+    }
   };
 
   const handleExportCSV = () => {
@@ -2302,13 +2381,18 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
-                <button
+                  <button
                   type="button"
                   onClick={handlePullWorkloadFromEmployeesTab}
-                  className="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 whitespace-nowrap"
-                  title="Puxar carga horária e horários cadastrados na aba Funcionários"
+                  className="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 whitespace-nowrap flex items-center gap-1.5"
+                  title="Puxar novos colaboradores e cargas horárias cadastrados na aba Funcionários"
                 >
                   Puxar de Funcionários
+                  {missingDbEmployeesCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                      +{missingDbEmployeesCount} novo{missingDbEmployeesCount > 1 ? 's' : ''}
+                    </span>
+                  )}
                 </button>
                 <button
                   type="button"
