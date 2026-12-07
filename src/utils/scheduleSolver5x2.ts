@@ -553,7 +553,7 @@ function normalizeTextSimple(s: string): string {
 
 /**
  * Retorna a etiqueta de destaque (ex.: 'COHAB' em vermelho) para um dia de trabalho específico.
- * Regra ULTRALAB: sempre que Nélida estiver de folga no dia, o dia de trabalho de Jouberth
+ * Regra ULTRALAB: sempre que Joubert/Jouberth estiver de folga no dia, o dia de trabalho de Lícia
  * fica sinalizado em vermelho com "COHAB" abaixo do horário.
  */
 export function getDayCoverageTag(
@@ -563,16 +563,16 @@ export function getDayCoverageTag(
   allEmployees: ScheduleEmployeeConfig[]
 ): { label: string; color: 'red' } | null {
   const empNorm = normalizeTextSimple(emp.name);
-  if (!empNorm.includes('jouberth')) return null;
+  if (!empNorm.includes('licia')) return null;
 
   const empOff = assignment.offDayByEmployee[emp.id];
-  if (empOff === day) return null; // Jouberth não está trabalhando neste dia
+  if (empOff === day) return null; // Lícia não está trabalhando neste dia
 
-  const nelida = allEmployees.find((e) => normalizeTextSimple(e.name).includes('nelida'));
-  if (!nelida) return null;
+  const joubert = allEmployees.find((e) => normalizeTextSimple(e.name).includes('joubert'));
+  if (!joubert) return null;
 
-  const nelidaOff = assignment.offDayByEmployee[nelida.id];
-  if (nelidaOff === day) {
+  const joubertOff = assignment.offDayByEmployee[joubert.id];
+  if (joubertOff === day) {
     return { label: 'COHAB', color: 'red' };
   }
   return null;
