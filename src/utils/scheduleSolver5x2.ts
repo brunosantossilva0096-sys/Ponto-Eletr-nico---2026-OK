@@ -553,29 +553,15 @@ function normalizeTextSimple(s: string): string {
 }
 
 /**
- * Retorna a etiqueta de destaque (ex.: 'COHAB' em vermelho) para um dia de trabalho específico.
- * Regra ULTRALAB: sempre que Joubert/Jouberth estiver de folga no dia, o dia de trabalho de Lícia
- * fica sinalizado em vermelho com "COHAB" abaixo do horário.
+ * Etiqueta automática de destaque por dia desativada:
+ * a definição de unidade (COHAB / MAIOBÃO) agora é feita manualmente na escala.
  */
 export function getDayCoverageTag(
-  emp: ScheduleEmployeeConfig,
-  day: Weekday,
-  assignment: WeekAssignment,
-  allEmployees: ScheduleEmployeeConfig[]
+  _emp: ScheduleEmployeeConfig,
+  _day: Weekday,
+  _assignment: WeekAssignment,
+  _allEmployees: ScheduleEmployeeConfig[]
 ): { label: string; color: 'red' } | null {
-  const empNorm = normalizeTextSimple(emp.name);
-  if (!empNorm.includes('licia')) return null;
-
-  const empOff = assignment.offDayByEmployee[emp.id];
-  if (empOff === day) return null; // Lícia não está trabalhando neste dia
-
-  const joubert = allEmployees.find((e) => normalizeTextSimple(e.name).includes('joubert'));
-  if (!joubert) return null;
-
-  const joubertOff = assignment.offDayByEmployee[joubert.id];
-  if (joubertOff === day) {
-    return { label: 'COHAB', color: 'red' };
-  }
   return null;
 }
 
