@@ -10,6 +10,7 @@ import {
   WeekRange,
 } from './scheduleSolver5x2';
 import {
+  DayUnitMap,
   EmployeeVacation,
   InternalHalfOffMap,
   isDateInVacation,
@@ -27,6 +28,7 @@ export function printScheduleWeekHtml(params: {
   scheduleMode?: 'normal' | 'interna';
   internalHalfOffs?: InternalHalfOffMap;
   vacations?: EmployeeVacation[];
+  dayUnits?: DayUnitMap;
 }) {
   const {
     week,
@@ -39,6 +41,7 @@ export function printScheduleWeekHtml(params: {
     scheduleMode = 'normal',
     internalHalfOffs,
     vacations = [],
+    dayUnits = {},
     titlePrefix = scheduleMode === 'interna' ? 'Escala Interna 5x2' : 'Escala 5x2 Vigente',
   } = params;
 
@@ -71,6 +74,13 @@ export function printScheduleWeekHtml(params: {
       const morningLabel =
         s.breakStart && s.breakStart !== '-' ? `${s.workStart}–${s.breakStart}` : s.workStart;
 
+      const renderDayUnitHtml = (dow: number) => {
+        const u = dayUnits[week.weekKey]?.[emp.id]?.[dow] ?? emp.serviceUnit ?? '';
+        if (!u) return '';
+        const cls = u.toUpperCase() === 'COHAB' ? 'unit-cohab' : 'unit-maiobao';
+        return `<div class="unit-tag ${cls}">${u}</div>`;
+      };
+
       const weekdayCells = ALL_WEEKDAYS.map((d) => {
         const dayIso = week.datesByDow[d] || '';
         const isVacDay = vacations.some((v) => v.employeeId === emp.id && isDateInVacation(v, dayIso));
@@ -82,10 +92,10 @@ export function printScheduleWeekHtml(params: {
             ? internalHalfOffs?.[week.weekKey]?.[emp.id]?.[d]
             : undefined;
         if (internalOv === 'morning') {
-          return `<td class="half-morning"><div>½ FOLGA MANHÃ</div><div class="sub">Trab: ${afternoonLabel}</div></td>`;
+          return `<td class="half-morning"><div>½ FOLGA MANHÃ</div><div class="sub">Trab: ${afternoonLabel}</div>${renderDayUnitHtml(d)}</td>`;
         }
         if (internalOv === 'afternoon') {
-          return `<td class="half-afternoon"><div>½ FOLGA TARDE</div><div class="sub">Trab: ${morningLabel}</div></td>`;
+          return `<td class="half-afternoon"><div>½ FOLGA TARDE</div><div class="sub">Trab: ${morningLabel}</div>${renderDayUnitHtml(d)}</td>`;
         }
         const isOff = internalOv === 'full' ? true : internalOv === 'work' ? false : offDay === d;
         if (isOff) {
@@ -95,7 +105,7 @@ export function printScheduleWeekHtml(params: {
         if (tag) {
           return `<td class="cohab"><div>${s.workStart}–${s.workEnd}</div><div class="cohab-tag">${tag.label}</div></td>`;
         }
-        return `<td><div>${s.workStart}–${s.workEnd}</div><div class="sub">Int. ${s.breakStart}–${s.breakEnd}</div></td>`;
+        return `<td><div>${s.workStart}–${s.workEnd}</div><div class="sub">Int. ${s.breakStart}–${s.breakEnd}</div>${renderDayUnitHtml(d)}</td>`;
       }).join('');
 
       const satDayIso = week.datesByDow[6] || '';
@@ -114,9 +124,9 @@ export function printScheduleWeekHtml(params: {
       const satCell = isSatVac
         ? `<td class="ferias">FÉRIAS</td>`
         : satInternal === 'morning'
-          ? `<td class="half-morning"><div>½ FOLGA MANHÃ</div><div class="sub">Trab: Tarde</div></td>`
+          ? `<td class="half-morning"><div>½ FOLGA MANHÃ</div><div class="sub">Trab: Tarde</div>${renderDayUnitHtml(6)}</td>`
           : satInternal === 'afternoon'
-          ? `<td class="half-afternoon"><div>½ FOLGA TARDE</div><div class="sub">Trab: ${s.saturdayStart}–${s.saturdayEnd}</div></td>`
+          ? `<td class="half-afternoon"><div>½ FOLGA TARDE</div><div class="sub">Trab: ${s.saturdayStart}–${s.saturdayEnd}</div>${renderDayUnitHtml(6)}</td>`
           : effectiveSatOff
           ? `<td class="folga">FOLGA</td>`
           : satTag
@@ -125,7 +135,7 @@ export function printScheduleWeekHtml(params: {
               s.saturdayBreakStart && s.saturdayBreakEnd
                 ? `<div class="sub">Int. ${s.saturdayBreakStart}–${s.saturdayBreakEnd}</div>`
                 : ''
-            }</td>`;
+            }${renderDayUnitHtml(6)}</td>`;
 
       const unitBadge = emp.serviceUnit
         ? `<div class="unit-tag ${emp.serviceUnit.toUpperCase() === 'COHAB' ? 'unit-cohab' : 'unit-maiobao'}">${emp.serviceUnit}</div>`

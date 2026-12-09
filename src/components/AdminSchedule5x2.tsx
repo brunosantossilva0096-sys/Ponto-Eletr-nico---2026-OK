@@ -59,6 +59,7 @@ import {
   WorkloadSource,
 } from '../utils/scheduleSolver5x2';
 import {
+  DayUnitMap,
   EmployeeVacation,
   extractCloudSchedule5x2FromEmployees,
   formatVacationPeriodLabel,
@@ -194,6 +195,7 @@ function loadStoredConfig(companyId: string, dbEmpsForCompany?: Employee[]): Sto
           vacations: Array.isArray(parsed.vacations) ? parsed.vacations : [],
           internalHalfOffs: parsed.internalHalfOffs || {},
           internalManualOverrides: parsed.internalManualOverrides || {},
+          dayUnits: parsed.dayUnits || {},
         };
       }
     }
@@ -380,6 +382,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
   const [internalManualOverrides, setInternalManualOverrides] = useState<InternalHalfOffMap>(
     initial.internalManualOverrides || {}
   );
+  const [dayUnits, setDayUnits] = useState<DayUnitMap>(initial.dayUnits || {});
   const [splitOffModal, setSplitOffModal] = useState<{
     weekKey: string;
     weekLabel: string;
@@ -435,6 +438,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
         vacations: Array.isArray(cloudCfg.vacations) ? cloudCfg.vacations : [],
         internalHalfOffs: cloudCfg.internalHalfOffs || {},
         internalManualOverrides: cloudCfg.internalManualOverrides || {},
+        dayUnits: cloudCfg.dayUnits || {},
       };
       setCloudSyncStatus('saved');
     } else {
@@ -452,6 +456,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     setManualOverrides(cfg.manualOverrides || {});
     setVacations(cfg.vacations || []);
     setInternalManualOverrides(cfg.internalManualOverrides || {});
+    setDayUnits(cfg.dayUnits || {});
     setVacEmpId(cfg.employees[0]?.id || '');
     setIndRuleEmpId(cfg.employees[0]?.id || '');
     setSelectedGroupForHours((cfg.groups && cfg.groups[0]) || 'A');
@@ -500,6 +505,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       manualOverrides,
       vacations,
       internalManualOverrides,
+      dayUnits,
       updatedAt: new Date().toISOString(),
     };
     try {
@@ -516,7 +522,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     }, 350);
 
     return () => clearTimeout(timer);
-  }, [effectiveCompanyId, employees, rules, shift, policy, groups, groupConfigs, shiftProfiles, manualOverrides, vacations, internalManualOverrides, dbLoaded, cloudReadyToSave]);
+  }, [effectiveCompanyId, employees, rules, shift, policy, groups, groupConfigs, shiftProfiles, manualOverrides, vacations, internalManualOverrides, dayUnits, dbLoaded, cloudReadyToSave]);
 
   const handleToggleUseInOtherTabs = (checked: boolean) => {
     setUseInOtherTabs(checked);
@@ -1941,6 +1947,37 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     alert('Padrão ULTRALAB aplicado! Você pode ajustar qualquer dia ou horário livremente nas abas.');
   };
 
+  const handleCycleDayUnit = (
+    weekKey: string,
+    empId: string,
+    dow: number,
+    defaultUnit?: string
+  ) => {
+    setDayUnits((prev) => {
+      const next: DayUnitMap = { ...prev };
+      const weekMap = { ...(next[weekKey] || {}) };
+      const empMap = { ...(weekMap[empId] || {}) };
+      const current = empMap[dow] !== undefined ? empMap[dow] : (defaultUnit || '');
+      const nextVal = !current ? 'COHAB' : current === 'COHAB' ? 'MAIOBÃO' : '';
+      if (nextVal === (defaultUnit || '')) {
+        delete empMap[dow];
+      } else {
+        empMap[dow] = nextVal;
+      }
+      if (Object.keys(empMap).length === 0) {
+        delete weekMap[empId];
+      } else {
+        weekMap[empId] = empMap;
+      }
+      if (Object.keys(weekMap).length === 0) {
+        delete next[weekKey];
+      } else {
+        next[weekKey] = weekMap;
+      }
+      return next;
+    });
+  };
+
   const handlePrintWeek = (wIdx: number) => {
     if (!solverResult.success || !solverResult.weeks[wIdx]) return;
     printScheduleWeekHtml({
@@ -1954,6 +1991,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       scheduleMode,
       internalHalfOffs: resolvedInternalByWeek,
       vacations,
+      dayUnits,
     });
   };
 
@@ -2151,6 +2189,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                   manualOverrides,
                   vacations,
                   internalManualOverrides,
+                  dayUnits,
                   updatedAt: new Date().toISOString(),
                 };
                 try {
@@ -2949,6 +2988,10 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                       empShift.breakStart && empShift.breakStart !== '-'
                                         ? `${empShift.workStart}–${empShift.breakStart}`
                                         : empShift.workStart;
+                                    const effDayUnit =
+                                      dayUnits[week.weekKey]?.[emp.id]?.[d] !== undefined
+                                        ? dayUnits[week.weekKey][emp.id][d]
+                                        : emp.serviceUnit || '';
                                     return (
                                       <td
                                         key={d}
@@ -3024,8 +3067,30 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                             </span>
                                           </span>
                                         ) : (
-                                          <span className="inline-block px-2 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-800 font-medium text-[11px] transition-colors">
-                                            {empShift.workStart}–{empShift.workEnd}
+                                          <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-800 font-medium text-[11px] transition-colors leading-tight">
+                                            <span>{empShift.workStart}–{empShift.workEnd}</span>
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleCycleDayUnit(
+                                                  week.weekKey,
+                                                  emp.id,
+                                                  d,
+                                                  emp.serviceUnit
+                                                );
+                                              }}
+                                              className={`mt-0.5 text-[9px] px-1.5 py-0.2 rounded font-extrabold tracking-wide border transition-colors ${
+                                                effDayUnit === 'COHAB'
+                                                  ? 'bg-blue-100 text-blue-800 border-blue-300'
+                                                  : effDayUnit === 'MAIOBÃO'
+                                                  ? 'bg-teal-100 text-teal-800 border-teal-300'
+                                                  : 'bg-transparent text-slate-400 border-transparent hover:border-slate-300 hover:text-slate-600'
+                                              }`}
+                                              title="Clique para definir unidade deste dia (COHAB / MAIOBÃO)"
+                                            >
+                                              {effDayUnit || '+ unid.'}
+                                            </button>
                                           </span>
                                         )}
                                       </td>
@@ -3120,6 +3185,10 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                           </span>
                                         ) : (() => {
                                           const satTag = getDayCoverageTag(emp, 6, assign, activeEmployeesForMonth);
+                                          const effSatUnit =
+                                            dayUnits[week.weekKey]?.[emp.id]?.[6] !== undefined
+                                              ? dayUnits[week.weekKey][emp.id][6]
+                                              : emp.serviceUnit || '';
                                           return satTag ? (
                                             <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-red-100 text-red-700 border border-red-300 font-bold text-[11px] leading-tight">
                                               <span>{empShift.saturdayStart}–{empShift.saturdayEnd}</span>
@@ -3128,8 +3197,30 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                               </span>
                                             </span>
                                           ) : (
-                                            <span className="inline-block px-2 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-800 font-medium text-[11px] transition-colors">
-                                              {empShift.saturdayStart}–{empShift.saturdayEnd}
+                                            <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-800 font-medium text-[11px] transition-colors leading-tight">
+                                              <span>{empShift.saturdayStart}–{empShift.saturdayEnd}</span>
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  handleCycleDayUnit(
+                                                    week.weekKey,
+                                                    emp.id,
+                                                    6,
+                                                    emp.serviceUnit
+                                                  );
+                                                }}
+                                                className={`mt-0.5 text-[9px] px-1.5 py-0.2 rounded font-extrabold tracking-wide border transition-colors ${
+                                                  effSatUnit === 'COHAB'
+                                                    ? 'bg-blue-100 text-blue-800 border-blue-300'
+                                                    : effSatUnit === 'MAIOBÃO'
+                                                    ? 'bg-teal-100 text-teal-800 border-teal-300'
+                                                    : 'bg-transparent text-slate-400 border-transparent hover:border-slate-300 hover:text-slate-600'
+                                                }`}
+                                                title="Clique para definir unidade deste sábado (COHAB / MAIOBÃO)"
+                                              >
+                                                {effSatUnit || '+ unid.'}
+                                              </button>
                                             </span>
                                           );
                                         })()}

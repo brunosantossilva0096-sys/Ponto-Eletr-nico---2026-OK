@@ -80,6 +80,7 @@ export function formatVacationPeriodLabel(vac: EmployeeVacation, monthName: stri
 
 export type InternalHalfOffType = 'morning' | 'afternoon' | 'full' | 'work';
 export type InternalHalfOffMap = Record<string, Record<string, Record<number, InternalHalfOffType>>>;
+export type DayUnitMap = Record<string, Record<string, Record<number, string>>>;
 
 export interface StoredSchedule5x2Config {
   employees: ScheduleEmployeeConfig[];
@@ -93,6 +94,7 @@ export interface StoredSchedule5x2Config {
   vacations?: EmployeeVacation[];
   internalHalfOffs?: InternalHalfOffMap;
   internalManualOverrides?: InternalHalfOffMap;
+  dayUnits?: DayUnitMap;
   updatedAt?: string;
 }
 
