@@ -2028,6 +2028,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       dailyAlertHours: 10,
       periodStart: pdfStartDate || undefined,
       periodEnd: pdfEndDate || undefined,
+      dayUnits,
     });
     setShowPdfPeriodModal(false);
   };
@@ -2095,16 +2096,22 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
         const weekdayStr = `${s.workStart}-${s.workEnd}`;
         const satOff = offDay === 6 || emp.offMode === 'mon_fri' || s.saturdayStart === s.saturdayEnd;
         const satStr = satOff ? 'FOLGA' : `${s.saturdayStart}-${s.saturdayEnd}`;
+        const fmtWithUnit = (dow: number, baseText: string) => {
+          if (baseText === 'FOLGA') return 'FOLGA';
+          const empUnitMap = dayUnits[week.weekKey]?.[emp.id];
+          const u = empUnitMap && empUnitMap[dow] !== undefined ? empUnitMap[dow] : (emp.serviceUnit || '');
+          return u ? `${baseText} ${u}` : baseText;
+        };
 
         const cells = [
           emp.name.substring(0, 20),
           `${emp.group}`,
-          offDay === 1 ? 'FOLGA' : weekdayStr,
-          offDay === 2 ? 'FOLGA' : weekdayStr,
-          offDay === 3 ? 'FOLGA' : weekdayStr,
-          offDay === 4 ? 'FOLGA' : weekdayStr,
-          offDay === 5 ? 'FOLGA' : weekdayStr,
-          satStr,
+          fmtWithUnit(1, offDay === 1 ? 'FOLGA' : weekdayStr),
+          fmtWithUnit(2, offDay === 2 ? 'FOLGA' : weekdayStr),
+          fmtWithUnit(3, offDay === 3 ? 'FOLGA' : weekdayStr),
+          fmtWithUnit(4, offDay === 4 ? 'FOLGA' : weekdayStr),
+          fmtWithUnit(5, offDay === 5 ? 'FOLGA' : weekdayStr),
+          fmtWithUnit(6, satStr),
           'DSR',
         ];
         x = 14;

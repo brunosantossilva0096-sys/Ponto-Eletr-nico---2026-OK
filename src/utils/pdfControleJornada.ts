@@ -1,4 +1,5 @@
 import jsPDF from 'jspdf';
+import { DayUnitMap } from './companyRules';
 import {
   getDayCoverageTag,
   MtePolicyConfig,
@@ -51,6 +52,7 @@ export interface ExportControleJornadaParams {
   dailyAlertHours?: number; // padrão 10h
   periodStart?: string; // YYYY-MM-DD opcional
   periodEnd?: string;   // YYYY-MM-DD opcional
+  dayUnits?: DayUnitMap;
 }
 
 /**
@@ -68,6 +70,7 @@ export function exportControleJornadaPDF({
   dailyAlertHours = 10,
   periodStart,
   periodEnd,
+  dayUnits = {},
 }: ExportControleJornadaParams): void {
   if (!solverResult.success || employees.length === 0) return;
 
@@ -209,17 +212,25 @@ export function exportControleJornadaPDF({
           dow >= 1 && dow <= 6
             ? getDayCoverageTag(emp, dow as Weekday, assign, employees)
             : null;
+        const rawDayUnit =
+          dow >= 1 && dow <= 6
+            ? dayUnits[week.weekKey]?.[emp.id]?.[dow] !== undefined
+              ? dayUnits[week.weekKey][emp.id][dow]
+              : emp.serviceUnit || ''
+            : '';
+        const unitLabel = rawDayUnit ? rawDayUnit.toUpperCase() : '';
 
         return {
           dowLabel: DOW_LABELS[dow],
           dateBr: fmtBrDate(iso),
           isOff: false,
           covTag: covTag?.label || null,
+          unitLabel: unitLabel || null,
           entrada,
           iniAlmoco: iniAlmoco || '-',
           fimAlmoco: fimAlmoco || '-',
           saida,
-          escala: covTag ? `COHAB` : 'Trabalho',
+          escala: covTag ? covTag.label : unitLabel || 'Trabalho',
           intervalo: fmtHHMM(breakMin),
           trabalhadas: fmtHHMM(workedMin),
           acumulado: fmtHHMM(totalWorkedMin),
@@ -368,6 +379,10 @@ export function exportControleJornadaPDF({
               doc.setFillColor(246, 237, 217); // bege suave (Folga)
             } else if ((r as any).covTag) {
               doc.setFillColor(254, 226, 226); // vermelho suave (COHAB)
+            } else if (cIdx === 5 && (r as any).unitLabel === 'COHAB') {
+              doc.setFillColor(219, 234, 254); // azul suave (COHAB)
+            } else if (cIdx === 5 && (r as any).unitLabel === 'MAIOBÃO') {
+              doc.setFillColor(204, 251, 241); // verde-água suave (MAIOBÃO)
             } else {
               doc.setFillColor(227, 240, 229); // verde suave (Trabalho)
             }
@@ -378,6 +393,10 @@ export function exportControleJornadaPDF({
 
           if ((r as any).covTag && cIdx >= 1 && cIdx <= 5) {
             doc.setTextColor(185, 28, 28);
+          } else if (cIdx === 5 && (r as any).unitLabel === 'COHAB') {
+            doc.setTextColor(30, 64, 175);
+          } else if (cIdx === 5 && (r as any).unitLabel === 'MAIOBÃO') {
+            doc.setTextColor(17, 94, 89);
           } else {
             doc.setTextColor(30, 41, 59);
           }
@@ -387,7 +406,7 @@ export function exportControleJornadaPDF({
             doc.setFont('helvetica', 'normal');
             doc.text(r.dateBr, tx + w / 2, y + 5.2, { align: 'center' });
           } else {
-            doc.setFont('helvetica', cIdx === 7 ? 'bold' : 'normal');
+            doc.setFont('helvetica', cIdx === 7 || (cIdx === 5 && (r as any).unitLabel) ? 'bold' : 'normal');
             doc.text(vals[cIdx], tx + w / 2, y + 3.9, { align: 'center' });
           }
           tx += w;

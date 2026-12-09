@@ -75,7 +75,8 @@ export function printScheduleWeekHtml(params: {
         s.breakStart && s.breakStart !== '-' ? `${s.workStart}–${s.breakStart}` : s.workStart;
 
       const renderDayUnitHtml = (dow: number) => {
-        const u = dayUnits[week.weekKey]?.[emp.id]?.[dow] ?? emp.serviceUnit ?? '';
+        const empDayMap = dayUnits[week.weekKey]?.[emp.id];
+        const u = empDayMap && empDayMap[dow] !== undefined ? empDayMap[dow] : (emp.serviceUnit || '');
         if (!u) return '';
         const cls = u.toUpperCase() === 'COHAB' ? 'unit-cohab' : 'unit-maiobao';
         return `<div class="unit-tag ${cls}">${u}</div>`;
@@ -220,6 +221,8 @@ export function printScheduleWeekHtml(params: {
       tbody tr td.half-afternoon { background-color: #f3e8ff !important; color: #6b21a8 !important; }
       tbody tr td.dsr { background-color: #fef3c7 !important; color: #92400e !important; }
       tbody tr td.cohab { background-color: #fee2e2 !important; color: #b91c1c !important; }
+      .unit-cohab { background-color: #dbeafe !important; color: #1e40af !important; border: 1px solid #93c5fd !important; }
+      .unit-maiobao { background-color: #ccfbf1 !important; color: #115e59 !important; border: 1px solid #5eead4 !important; }
     }
   </style>
 </head>
