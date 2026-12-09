@@ -46,6 +46,7 @@ import {
   ManualWeekOverrides,
   MtePolicyConfig,
   MteTransitionPhase,
+  parseMinutes,
   resolveShiftForEmployeeInWeek,
   ScheduleEmployeeConfig,
   SHIFT_40H,
@@ -2801,10 +2802,95 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                 emp.offMode === 'mon_fri' ||
                                 empShift.saturdayStart === empShift.saturdayEnd;
 
+                              // Calcula horas efetivamente trabalhadas nesta semana (considerando folgas, meias folgas e férias)
+                              const hasWdBreak =
+                                Boolean(empShift.breakStart && empShift.breakStart !== '-') &&
+                                Boolean(empShift.breakEnd && empShift.breakEnd !== '-');
+                              const wdBreakMin = hasWdBreak
+                                ? Math.max(0, parseMinutes(empShift.breakEnd) - parseMinutes(empShift.breakStart))
+                                : 0;
+                              const fullWdMin =
+                                empShift.workStart && empShift.workEnd
+                                  ? Math.max(
+                                      0,
+                                      parseMinutes(empShift.workEnd) -
+                                        parseMinutes(empShift.workStart) -
+                                        wdBreakMin
+                                    )
+                                  : 0;
+                              const morningOnlyMin =
+                                hasWdBreak && empShift.workStart
+                                  ? Math.max(0, parseMinutes(empShift.breakStart) - parseMinutes(empShift.workStart))
+                                  : Math.round(fullWdMin / 2);
+                              const afternoonOnlyMin =
+                                hasWdBreak && empShift.workEnd
+                                  ? Math.max(0, parseMinutes(empShift.workEnd) - parseMinutes(empShift.breakEnd))
+                                  : Math.round(fullWdMin / 2);
+
+                              const hasSatBreak =
+                                Boolean(empShift.saturdayBreakStart && empShift.saturdayBreakStart !== '-') &&
+                                Boolean(empShift.saturdayBreakEnd && empShift.saturdayBreakEnd !== '-');
+                              const satBreakMin = hasSatBreak
+                                ? Math.max(
+                                    0,
+                                    parseMinutes(empShift.saturdayBreakEnd!) -
+                                      parseMinutes(empShift.saturdayBreakStart!)
+                                  )
+                                : 0;
+                              const fullSatMin =
+                                empShift.saturdayStart &&
+                                empShift.saturdayEnd &&
+                                empShift.saturdayStart !== empShift.saturdayEnd
+                                  ? Math.max(
+                                      0,
+                                      parseMinutes(empShift.saturdayEnd) -
+                                        parseMinutes(empShift.saturdayStart) -
+                                        satBreakMin
+                                    )
+                                  : 0;
+
+                              let weekWorkedMin = 0;
+                              for (const d of [1, 2, 3, 4, 5, 6] as const) {
+                                const dIso = week.datesByDow[d];
+                                if (vacations.some((v) => v.employeeId === emp.id && isDateInVacation(v, dIso))) {
+                                  continue;
+                                }
+                                const intOv =
+                                  scheduleMode === 'interna'
+                                    ? resolvedInternalByWeek[week.weekKey]?.[emp.id]?.[d]
+                                    : undefined;
+                                if (intOv === 'full') continue;
+                                if (d <= 5) {
+                                  if (intOv === 'morning') weekWorkedMin += afternoonOnlyMin;
+                                  else if (intOv === 'afternoon') weekWorkedMin += morningOnlyMin;
+                                  else if (intOv === 'work' || offDay !== d) weekWorkedMin += fullWdMin;
+                                } else {
+                                  if (intOv === 'morning' || intOv === 'afternoon') {
+                                    weekWorkedMin += Math.round(fullSatMin / 2);
+                                  } else if (intOv === 'work' || !satOff) {
+                                    weekWorkedMin += fullSatMin;
+                                  }
+                                }
+                              }
+                              const wkH = Math.floor(weekWorkedMin / 60);
+                              const wkM = weekWorkedMin % 60;
+                              const weekHoursLabel = `${wkH}h${wkM > 0 ? String(wkM).padStart(2, '0') : ''}`;
+                              const exceedsLegal = weekWorkedMin > assign.legalMaxWeeklyHours * 60 + 5;
+
                               return (
                                 <tr key={emp.id} className="hover:bg-slate-50/80 transition-colors">
                                   <td className="py-2.5 px-4 font-semibold text-industrial-text">
                                     <span>{emp.name}</span>
+                                    <span
+                                      className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded font-bold border ${
+                                        exceedsLegal
+                                          ? 'bg-red-50 text-red-700 border-red-200'
+                                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      }`}
+                                      title={`Total de horas trabalhadas nesta semana (teto vigente: ${assign.legalMaxWeeklyHours}h/sem)`}
+                                    >
+                                      {weekHoursLabel}
+                                    </span>
                                     {emp.alternateDays && (
                                       <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-medium">
                                         Alterna
