@@ -1307,9 +1307,12 @@ function runScheduleAudit(
           ? emp.registeredShift.weeklyHours
           : assign.legalMaxWeeklyHours;
 
-      if (m.dailyWorkMinutes <= 0 || m.weeklyMinutes > empEffectiveLimit * 60 + 5) {
+      // Só aponta violação no Relatório de Auditoria (Limite Semanal) se exceder a carga horária obrigatória vigente
+      const mandatoryWeeklyLimit = Math.max(empEffectiveLimit, assign.legalMaxWeeklyHours);
+
+      if (m.dailyWorkMinutes <= 0 || m.weeklyMinutes > mandatoryWeeklyLimit * 60 + 5) {
         weekLimitFailures.push(
-          `${w.label} (${emp.name}): ${weeklyHoursActual.toFixed(2)}h excede limite de ${empEffectiveLimit}h`
+          `${w.label} (${emp.name}): ${weeklyHoursActual.toFixed(2)}h excede limite de ${mandatoryWeeklyLimit}h`
         );
       }
       if (m.dailyWorkMinutes > 6 * 60 && m.breakDuration < minIntra) {
