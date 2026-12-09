@@ -121,7 +121,7 @@ export interface MtePolicyConfig {
 export const DEFAULT_MTE_POLICY: MtePolicyConfig = {
   phaseMode: 'auto',
   customMaxWeeklyHours: 42,
-  transition42Date: '2026-12-16',
+  transition42Date: '2026-12-14',
   transition40Date: '',
   minIntrajornadaMinutes: 60,
   minInterjornadaHours: 11,
@@ -883,7 +883,8 @@ export function getLegalMaxWeeklyHoursForWeek(
   if (policy.transition40Date && weekEndIso >= policy.transition40Date) {
     return 40;
   }
-  if (policy.transition42Date && weekEndIso >= policy.transition42Date) {
+  const effectiveTransition42 = policy.transition42Date || '2026-12-14';
+  if (weekEndIso >= effectiveTransition42) {
     return 42;
   }
   return 44;
@@ -1099,7 +1100,15 @@ export function resolveShiftForEmployeeInWeek(
   // 2. Importado da aba Funcionários
   if (emp.workloadSource === 'cadastro' && emp.registeredShift) {
     const reg = emp.registeredShift;
-    const weekly = reg.weeklyHours || 44;
+    const rawWeekly = reg.weeklyHours || 44;
+    // No modo Automático MTE, se a vigência já caiu para 42h/40h (ex: após 14/12),
+    // respeita o teto vigente (42h/40h) mesmo que o cadastro antigo ainda esteja em 44h.
+    if (policy.phaseMode === 'auto' && rawWeekly > legalMaxHours) {
+      return applySaturdayOffEndReduction(
+        resolveShiftByWeeklyHours(emp, legalMaxHours, offDay, groupConfigs, shiftProfiles)
+      );
+    }
+    const weekly = rawWeekly;
     if (reg.workStart && reg.workEnd) {
       return applySaturdayOffEndReduction(
         computeShiftLabels({

@@ -4991,7 +4991,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                 <button
                   type="button"
                   onClick={() => {
-                    setPolicy({ ...policy, phaseMode: 'auto', transition42Date: '2026-12-16' });
+                    setPolicy({ ...policy, phaseMode: 'auto', transition42Date: '2026-12-14' });
                   }}
                   className="px-2.5 py-1 rounded-lg border border-industrial-border text-[11px] font-semibold hover:border-cyber-emerald"
                 >
