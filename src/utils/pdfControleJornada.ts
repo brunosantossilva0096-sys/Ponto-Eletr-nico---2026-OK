@@ -246,8 +246,11 @@ export function exportControleJornadaPDF({
       y += 7.2;
 
       // 2. Linha de informações do colaborador
+      const empHeaderName = emp.serviceUnit
+        ? `${emp.name.toUpperCase()} (${emp.serviceUnit.toUpperCase()})`
+        : emp.name.toUpperCase();
       const infoCols = [
-        { label: 'Colaborador(a)', val: emp.name.toUpperCase(), lw: 26, vw: 48 },
+        { label: 'Colaborador(a)', val: empHeaderName, lw: 26, vw: 48 },
         { label: 'Base (horas)', val: String(baseHours), lw: 22, vw: 14 },
         { label: 'Meta de folgas', val: '2', lw: 24, vw: 12 },
         { label: 'Alerta diário (h)', val: String(dailyAlertHours), lw: 26, vw: 14 },

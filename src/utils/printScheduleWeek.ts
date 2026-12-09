@@ -127,9 +127,13 @@ export function printScheduleWeekHtml(params: {
                 : ''
             }</td>`;
 
+      const unitBadge = emp.serviceUnit
+        ? `<div class="unit-tag ${emp.serviceUnit.toUpperCase() === 'COHAB' ? 'unit-cohab' : 'unit-maiobao'}">${emp.serviceUnit}</div>`
+        : '';
+
       return `
         <tr>
-          <td class="name">${emp.name}</td>
+          <td class="name"><div>${emp.name}</div>${unitBadge}</td>
           <td class="center">${emp.group}</td>
           ${weekdayCells}
           ${satCell}
@@ -191,6 +195,9 @@ export function printScheduleWeekHtml(params: {
     tbody tr td.dsr { background-color: #fef3c7 !important; color: #92400e !important; font-weight: bold; }
     tbody tr td.cohab { background-color: #fee2e2 !important; color: #b91c1c !important; font-weight: bold; }
     .cohab-tag { font-size: 10px; font-weight: 900; color: #991b1b !important; letter-spacing: 0.5px; margin-top: 2px; }
+    .unit-tag { display: inline-block; margin-top: 3px; font-size: 9px; font-weight: 800; padding: 1px 6px; border-radius: 4px; letter-spacing: 0.4px; }
+    .unit-cohab { background-color: #dbeafe !important; color: #1e40af !important; border: 1px solid #93c5fd !important; }
+    .unit-maiobao { background-color: #ccfbf1 !important; color: #115e59 !important; border: 1px solid #5eead4 !important; }
     .sub { font-size: 10px; opacity: 0.85; }
     .footer { margin-top: 12px; font-size: 11px; color: #64748b; display: flex; justify-content: space-between; }
     @media print {

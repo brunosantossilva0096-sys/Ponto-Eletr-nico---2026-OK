@@ -2817,6 +2817,34 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                         </span>
                                       );
                                     })()}
+                                    <div className="mt-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const nextUnit =
+                                            !emp.serviceUnit
+                                              ? 'COHAB'
+                                              : emp.serviceUnit === 'COHAB'
+                                              ? 'MAIOBÃO'
+                                              : '';
+                                          setEmployees((prev) =>
+                                            prev.map((it) =>
+                                              it.id === emp.id ? { ...it, serviceUnit: nextUnit } : it
+                                            )
+                                          );
+                                        }}
+                                        className={`text-[10px] px-1.5 py-0.5 rounded font-bold border transition-colors ${
+                                          emp.serviceUnit === 'COHAB'
+                                            ? 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100'
+                                            : emp.serviceUnit === 'MAIOBÃO'
+                                            ? 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100'
+                                            : 'bg-transparent text-slate-400 border-transparent hover:border-slate-200 hover:text-slate-600'
+                                        }`}
+                                        title="Clique para definir/alternar unidade de atendimento (COHAB / MAIOBÃO / Nenhuma)"
+                                      >
+                                        {emp.serviceUnit ? emp.serviceUnit : '+ Unidade'}
+                                      </button>
+                                    </div>
                                   </td>
                                   {hasGroupDistinction && (
                                     <td className="py-2.5 px-2 text-center">
@@ -3279,6 +3307,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                   <tr className="border-b border-industrial-border text-industrial-muted bg-industrial-bg">
                     <th className="text-left py-2.5 px-3 font-semibold">Colaborador</th>
                     <th className="text-center py-2.5 px-2 font-semibold">Escala 5x2</th>
+                    <th className="text-center py-2.5 px-2 font-semibold">Unidade</th>
                     <th className="text-center py-2.5 px-2 font-semibold">Grupo</th>
                     <th className="text-center py-2.5 px-2 font-semibold">Modo</th>
                     <th className="text-center py-2.5 px-2 font-semibold">Carga Horária</th>
@@ -3353,6 +3382,25 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                             >
                               {emp.disabled ? 'Desativado' : 'Ativo'}
                             </button>
+                          </td>
+                          <td className="py-2 px-2 text-center">
+                            <select
+                              value={emp.serviceUnit || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setEmployees((prev) =>
+                                  prev.map((it) =>
+                                    it.id === emp.id ? { ...it, serviceUnit: val } : it
+                                  )
+                                );
+                              }}
+                              className="px-2 py-1 rounded-md border border-industrial-border bg-white font-semibold text-[11px] outline-none"
+                              title="Unidade de atendimento exibida abaixo do nome na escala"
+                            >
+                              <option value="">Nenhuma</option>
+                              <option value="COHAB">COHAB</option>
+                              <option value="MAIOBÃO">MAIOBÃO</option>
+                            </select>
                           </td>
                           <td className="py-2 px-2 text-center">
                             <select
