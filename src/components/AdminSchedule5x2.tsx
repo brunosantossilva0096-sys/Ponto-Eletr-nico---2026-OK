@@ -4638,7 +4638,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                         </button>
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 text-xs">
+                    <div className={`grid grid-cols-2 ${hideSat ? 'sm:grid-cols-4' : 'sm:grid-cols-4 lg:grid-cols-8'} gap-2.5 text-xs`}>
                       <div>
                         <label className="block text-[10px] text-industrial-muted font-semibold mb-0.5">Entrada</label>
                         <input
@@ -4692,6 +4692,28 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                               value={st.saturdayStart}
                               onChange={(e) =>
                                 updateGroupShiftField(selectedGroupForHours, key, 'saturdayStart', e.target.value)
+                              }
+                              className="w-full px-2 py-1.5 rounded border border-industrial-border font-medium"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-industrial-muted font-semibold mb-0.5">Sáb Saída Almoço</label>
+                            <input
+                              type="time"
+                              value={st.saturdayBreakStart && st.saturdayBreakStart !== '-' ? st.saturdayBreakStart : ''}
+                              onChange={(e) =>
+                                updateGroupShiftField(selectedGroupForHours, key, 'saturdayBreakStart', e.target.value)
+                              }
+                              className="w-full px-2 py-1.5 rounded border border-industrial-border font-medium"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-industrial-muted font-semibold mb-0.5">Sáb Volta Almoço</label>
+                            <input
+                              type="time"
+                              value={st.saturdayBreakEnd && st.saturdayBreakEnd !== '-' ? st.saturdayBreakEnd : ''}
+                              onChange={(e) =>
+                                updateGroupShiftField(selectedGroupForHours, key, 'saturdayBreakEnd', e.target.value)
                               }
                               className="w-full px-2 py-1.5 rounded border border-industrial-border font-medium"
                             />
