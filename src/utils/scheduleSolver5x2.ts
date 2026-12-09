@@ -1030,6 +1030,23 @@ export function resolveShiftForEmployeeInWeek(
   const groupConfigs = options?.groupConfigs || DEFAULT_GROUP_CONFIGS;
   const shiftProfiles = options?.shiftProfiles || DEFAULT_SHIFT_PROFILES;
 
+  const applySaturdayOffEndReduction = (resolved: ShiftTemplate): ShiftTemplate => {
+    // Sempre que o colaborador folgar no sábado de trabalho (escala com sábado),
+    // reduz 24 minutos no encerramento do expediente (Seg–Sex) daquela semana vigente.
+    if (
+      offDay === 6 &&
+      emp.offMode !== 'mon_fri' &&
+      resolved.workEnd &&
+      resolved.workEnd.includes(':')
+    ) {
+      return computeShiftLabels({
+        ...resolved,
+        workEnd: addMinutesToHHMM(resolved.workEnd, -24),
+      });
+    }
+    return resolved;
+  };
+
   // 1. Horário individual explícito (custom_shift ou custom com batidas preenchidas)
   const cs = emp.customShift;
   if (emp.workloadSource === 'custom_shift' && cs?.workStart && cs?.workEnd) {
@@ -1044,17 +1061,19 @@ export function resolveShiftForEmployeeInWeek(
       isSatOff && !satOffDeleted && cs.saturdayOffBreakEnd
         ? cs.saturdayOffBreakEnd
         : cs.breakEnd || '13:00';
-    return computeShiftLabels({
-      workStart: cs.workStart,
-      breakStart: effBreakStart,
-      breakEnd: effBreakEnd,
-      workEnd: cs.workEnd,
-      saturdayStart: cs.saturdayStart || '07:00',
-      saturdayBreakStart: cs.saturdayBreakStart,
-      saturdayBreakEnd: cs.saturdayBreakEnd,
-      saturdayEnd: cs.saturdayEnd || '12:00',
-      weeklyHours: emp.customWeeklyHours,
-    });
+    return applySaturdayOffEndReduction(
+      computeShiftLabels({
+        workStart: cs.workStart,
+        breakStart: effBreakStart,
+        breakEnd: effBreakEnd,
+        workEnd: cs.workEnd,
+        saturdayStart: cs.saturdayStart || '07:00',
+        saturdayBreakStart: cs.saturdayBreakStart,
+        saturdayBreakEnd: cs.saturdayBreakEnd,
+        saturdayEnd: cs.saturdayEnd || '12:00',
+        weeklyHours: emp.customWeeklyHours,
+      })
+    );
   }
 
   // Compatibilidade retroativa: se estava em 'custom' e editou registeredShift na tabela de batidas
@@ -1064,15 +1083,17 @@ export function resolveShiftForEmployeeInWeek(
     emp.registeredShift?.workEnd &&
     cs?.workStart
   ) {
-    return computeShiftLabels({
-      workStart: cs.workStart,
-      breakStart: cs.breakStart || '12:00',
-      breakEnd: cs.breakEnd || '13:00',
-      workEnd: cs.workEnd,
-      saturdayStart: cs.saturdayStart || '07:00',
-      saturdayEnd: cs.saturdayEnd || '12:00',
-      weeklyHours: emp.customWeeklyHours,
-    });
+    return applySaturdayOffEndReduction(
+      computeShiftLabels({
+        workStart: cs.workStart,
+        breakStart: cs.breakStart || '12:00',
+        breakEnd: cs.breakEnd || '13:00',
+        workEnd: cs.workEnd,
+        saturdayStart: cs.saturdayStart || '07:00',
+        saturdayEnd: cs.saturdayEnd || '12:00',
+        weeklyHours: emp.customWeeklyHours,
+      })
+    );
   }
 
   // 2. Importado da aba Funcionários
@@ -1080,35 +1101,45 @@ export function resolveShiftForEmployeeInWeek(
     const reg = emp.registeredShift;
     const weekly = reg.weeklyHours || 44;
     if (reg.workStart && reg.workEnd) {
-      return computeShiftLabels({
-        workStart: reg.workStart,
-        breakStart: reg.breakStart || '-',
-        breakEnd: reg.breakEnd || '-',
-        workEnd: reg.workEnd,
-        saturdayStart: reg.saturdayStart || '07:00',
-        saturdayBreakStart: reg.saturdayBreakStart,
-        saturdayBreakEnd: reg.saturdayBreakEnd,
-        saturdayEnd: reg.saturdayEnd || '12:00',
-        weeklyHours: weekly,
-      });
+      return applySaturdayOffEndReduction(
+        computeShiftLabels({
+          workStart: reg.workStart,
+          breakStart: reg.breakStart || '-',
+          breakEnd: reg.breakEnd || '-',
+          workEnd: reg.workEnd,
+          saturdayStart: reg.saturdayStart || '07:00',
+          saturdayBreakStart: reg.saturdayBreakStart,
+          saturdayBreakEnd: reg.saturdayBreakEnd,
+          saturdayEnd: reg.saturdayEnd || '12:00',
+          weeklyHours: weekly,
+        })
+      );
     }
-    return resolveShiftByWeeklyHours(emp, weekly, offDay, groupConfigs, shiftProfiles);
+    return applySaturdayOffEndReduction(
+      resolveShiftByWeeklyHours(emp, weekly, offDay, groupConfigs, shiftProfiles)
+    );
   }
 
   // 3. Carga semanal personalizada (ex: 36h, 40h, 42h, 44h)
   if (emp.workloadSource === 'custom' && emp.customWeeklyHours) {
-    return resolveShiftByWeeklyHours(emp, emp.customWeeklyHours, offDay, groupConfigs, shiftProfiles);
+    return applySaturdayOffEndReduction(
+      resolveShiftByWeeklyHours(emp, emp.customWeeklyHours, offDay, groupConfigs, shiftProfiles)
+    );
   }
 
   // 4. Modo manual global com template customizado explícito quando não usa perfil/grupo específico
   if (policy.phaseMode === 'custom' && customShiftTemplate) {
     const profileId = emp.shiftProfile;
     if (!profileId || profileId === 'group') {
-      return resolveShiftByWeeklyHours(emp, legalMaxHours, offDay, groupConfigs, shiftProfiles);
+      return applySaturdayOffEndReduction(
+        resolveShiftByWeeklyHours(emp, legalMaxHours, offDay, groupConfigs, shiftProfiles)
+      );
     }
   }
 
-  return resolveShiftByWeeklyHours(emp, legalMaxHours, offDay, groupConfigs, shiftProfiles);
+  return applySaturdayOffEndReduction(
+    resolveShiftByWeeklyHours(emp, legalMaxHours, offDay, groupConfigs, shiftProfiles)
+  );
 }
 
 export function generateAndAuditSchedule(
