@@ -1,6 +1,8 @@
 import jsPDF from 'jspdf';
 import { Absence, Holiday } from '../types';
-import { DayUnitMap } from './companyRules';
+import { DayUnitMap, loadCompanyRules } from './companyRules';
+import { calcShiftWorkMinutes } from './dateUtils';
+import { applyHolidayAndAbsenceToDayMinutes, extractCustomAbonoMinutes } from './timeBank';
 import {
   getDayCoverageTag,
   MtePolicyConfig,
@@ -56,6 +58,7 @@ export interface ExportControleJornadaParams {
   dayUnits?: DayUnitMap;
   holidays?: Holiday[];
   absences?: Absence[];
+  companyId?: string;
 }
 
 /**
@@ -76,8 +79,10 @@ export function exportControleJornadaPDF({
   dayUnits = {},
   holidays = [],
   absences = [],
+  companyId = '',
 }: ExportControleJornadaParams): void {
   if (!solverResult.success || employees.length === 0) return;
+  const companyPointRules = loadCompanyRules(companyId);
 
   // Filtra apenas semanas que tocam o período selecionado [periodStart .. periodEnd]
   const matchingWeekIndices = solverResult.weeks
@@ -175,23 +180,29 @@ export function exportControleJornadaPDF({
         }
 
         if (absence) {
-          offCount++;
-          return {
-            dowLabel: DOW_LABELS[dow],
-            dateBr: fmtBrDate(iso),
-            isOff: true,
-            isHoliday: false,
-            isAbsence: true,
-            entrada: '',
-            iniAlmoco: '',
-            fimAlmoco: '',
-            saida: '',
-            escala: 'ABONO',
-            intervalo: '0:00',
-            trabalhadas: '0:00',
-            acumulado: fmtHHMM(totalWorkedMin),
-            alerta: (absence.reason || 'Abono').substring(0, 14),
-          };
+          const isPartialAbsence =
+            extractCustomAbonoMinutes(absence.reason) !== null ||
+            absence.shift === 'manha' ||
+            absence.shift === 'tarde';
+          if (!isPartialAbsence) {
+            offCount++;
+            return {
+              dowLabel: DOW_LABELS[dow],
+              dateBr: fmtBrDate(iso),
+              isOff: true,
+              isHoliday: false,
+              isAbsence: true,
+              entrada: '',
+              iniAlmoco: '',
+              fimAlmoco: '',
+              saida: '',
+              escala: 'ABONO',
+              intervalo: '0:00',
+              trabalhadas: '0:00',
+              acumulado: fmtHHMM(totalWorkedMin),
+              alerta: (absence.reason || 'Abono').substring(0, 14),
+            };
+          }
         }
 
         const isSunday = dow === 0;
@@ -247,7 +258,18 @@ export function exportControleJornadaPDF({
         const breakMin = hasBreak
           ? Math.max(0, parseMinutes(fimAlmoco) - parseMinutes(iniAlmoco))
           : 0;
-        const workedMin = Math.max(0, parseMinutes(saida) - parseMinutes(entrada) - breakMin);
+        const baseWorkedMin = calcShiftWorkMinutes(
+          entrada,
+          iniAlmoco || null,
+          fimAlmoco || null,
+          saida
+        );
+        const workedMin = applyHolidayAndAbsenceToDayMinutes(
+          baseWorkedMin,
+          false,
+          absence,
+          companyPointRules
+        );
         totalWorkedMin += workedMin;
 
         const isAlert = workedMin > dailyAlertHours * 60;

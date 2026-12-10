@@ -32,6 +32,7 @@ export function printScheduleWeekHtml(params: {
   dayUnits?: DayUnitMap;
   holidays?: Holiday[];
   absences?: Absence[];
+  companyId?: string;
 }) {
   const {
     week,

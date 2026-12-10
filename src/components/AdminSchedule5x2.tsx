@@ -76,7 +76,8 @@ import {
   StoredSchedule5x2Config,
   VacationPeriodType,
 } from '../utils/companyRules';
-import { toLocalDateStr } from '../utils/dateUtils';
+import { calcShiftWorkMinutes, toLocalDateStr } from '../utils/dateUtils';
+import { applyHolidayAndAbsenceToDayMinutes } from '../utils/timeBank';
 import { exportControleJornadaPDF } from '../utils/pdfControleJornada';
 import { printScheduleWeekHtml } from '../utils/printScheduleWeek';
 
@@ -2002,6 +2003,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       dayUnits,
       holidays: dbHolidays,
       absences: dbAbsences,
+      companyId: effectiveCompanyId,
     });
   };
 
@@ -2041,6 +2043,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       dayUnits,
       holidays: dbHolidays,
       absences: dbAbsences,
+      companyId: effectiveCompanyId,
     });
     setShowPdfPeriodModal(false);
   };
@@ -2813,22 +2816,18 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                 emp.offMode === 'mon_fri' ||
                                 empShift.saturdayStart === empShift.saturdayEnd;
 
-                              // Calcula horas efetivamente trabalhadas nesta semana (considerando folgas, meias folgas e férias)
+                              // Calcula horas efetivamente trabalhadas nesta semana usando o MESMO processo do Banco de Horas
+                              // (calcShiftWorkMinutes + regras de feriado e abono integral/parcial/[ABONO_MIN])
+                              const companyPointRules = loadCompanyRules(effectiveCompanyId);
+                              const fullWdMin = calcShiftWorkMinutes(
+                                empShift.workStart,
+                                empShift.breakStart !== '-' ? empShift.breakStart : null,
+                                empShift.breakEnd !== '-' ? empShift.breakEnd : null,
+                                empShift.workEnd
+                              );
                               const hasWdBreak =
                                 Boolean(empShift.breakStart && empShift.breakStart !== '-') &&
                                 Boolean(empShift.breakEnd && empShift.breakEnd !== '-');
-                              const wdBreakMin = hasWdBreak
-                                ? Math.max(0, parseMinutes(empShift.breakEnd) - parseMinutes(empShift.breakStart))
-                                : 0;
-                              const fullWdMin =
-                                empShift.workStart && empShift.workEnd
-                                  ? Math.max(
-                                      0,
-                                      parseMinutes(empShift.workEnd) -
-                                        parseMinutes(empShift.workStart) -
-                                        wdBreakMin
-                                    )
-                                  : 0;
                               const morningOnlyMin =
                                 hasWdBreak && empShift.workStart
                                   ? Math.max(0, parseMinutes(empShift.breakStart) - parseMinutes(empShift.workStart))
@@ -2838,44 +2837,25 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                   ? Math.max(0, parseMinutes(empShift.workEnd) - parseMinutes(empShift.breakEnd))
                                   : Math.round(fullWdMin / 2);
 
-                              const hasSatBreak =
-                                Boolean(empShift.saturdayBreakStart && empShift.saturdayBreakStart !== '-') &&
-                                Boolean(empShift.saturdayBreakEnd && empShift.saturdayBreakEnd !== '-');
-                              const satBreakMin = hasSatBreak
-                                ? Math.max(
-                                    0,
-                                    parseMinutes(empShift.saturdayBreakEnd!) -
-                                      parseMinutes(empShift.saturdayBreakStart!)
-                                  )
-                                : 0;
                               const fullSatMin =
                                 empShift.saturdayStart &&
                                 empShift.saturdayEnd &&
                                 empShift.saturdayStart !== empShift.saturdayEnd
-                                  ? Math.max(
-                                      0,
-                                      parseMinutes(empShift.saturdayEnd) -
-                                        parseMinutes(empShift.saturdayStart) -
-                                        satBreakMin
+                                  ? calcShiftWorkMinutes(
+                                      empShift.saturdayStart,
+                                      empShift.saturdayBreakStart && empShift.saturdayBreakStart !== '-'
+                                        ? empShift.saturdayBreakStart
+                                        : null,
+                                      empShift.saturdayBreakEnd && empShift.saturdayBreakEnd !== '-'
+                                        ? empShift.saturdayBreakEnd
+                                        : null,
+                                      empShift.saturdayEnd
                                     )
                                   : 0;
 
                               let weekWorkedMin = 0;
                               for (const d of [1, 2, 3, 4, 5, 6] as const) {
                                 const dIso = week.datesByDow[d];
-                                if (dbHolidays.some((h) => h.date === dIso)) {
-                                  continue;
-                                }
-                                if (
-                                  dbAbsences.some(
-                                    (a) =>
-                                      a.employee_id === emp.id &&
-                                      dIso >= a.start_date &&
-                                      dIso <= a.end_date
-                                  )
-                                ) {
-                                  continue;
-                                }
                                 if (vacations.some((v) => v.employeeId === emp.id && isDateInVacation(v, dIso))) {
                                   continue;
                                 }
@@ -2883,18 +2863,33 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                   scheduleMode === 'interna'
                                     ? resolvedInternalByWeek[week.weekKey]?.[emp.id]?.[d]
                                     : undefined;
-                                if (intOv === 'full') continue;
-                                if (d <= 5) {
-                                  if (intOv === 'morning') weekWorkedMin += afternoonOnlyMin;
-                                  else if (intOv === 'afternoon') weekWorkedMin += morningOnlyMin;
-                                  else if (intOv === 'work' || offDay !== d) weekWorkedMin += fullWdMin;
+                                let baseDayMin = 0;
+                                if (intOv === 'full') {
+                                  baseDayMin = 0;
+                                } else if (d <= 5) {
+                                  if (intOv === 'morning') baseDayMin = afternoonOnlyMin;
+                                  else if (intOv === 'afternoon') baseDayMin = morningOnlyMin;
+                                  else if (intOv === 'work' || offDay !== d) baseDayMin = fullWdMin;
                                 } else {
                                   if (intOv === 'morning' || intOv === 'afternoon') {
-                                    weekWorkedMin += Math.round(fullSatMin / 2);
+                                    baseDayMin = Math.round(fullSatMin / 2);
                                   } else if (intOv === 'work' || !satOff) {
-                                    weekWorkedMin += fullSatMin;
+                                    baseDayMin = fullSatMin;
                                   }
                                 }
+                                const isHolDay = dbHolidays.some((h) => h.date === dIso);
+                                const dayAbono = dbAbsences.find(
+                                  (a) =>
+                                    a.employee_id === emp.id &&
+                                    dIso >= a.start_date &&
+                                    dIso <= a.end_date
+                                );
+                                weekWorkedMin += applyHolidayAndAbsenceToDayMinutes(
+                                  baseDayMin,
+                                  isHolDay,
+                                  dayAbono,
+                                  companyPointRules
+                                );
                               }
                               const wkH = Math.floor(weekWorkedMin / 60);
                               const wkM = weekWorkedMin % 60;

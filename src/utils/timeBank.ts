@@ -28,7 +28,7 @@ export interface TimeBankReportResult {
   daily: DailyTimeBankEntry[];
 }
 
-function extractCustomAbonoMinutes(reason?: string | null): number | null {
+export function extractCustomAbonoMinutes(reason?: string | null): number | null {
   if (!reason) return null;
   const match = reason.match(/\[ABONO_MIN:(\d+)\]/);
   if (match) {
@@ -36,6 +36,33 @@ function extractCustomAbonoMinutes(reason?: string | null): number | null {
     if (!isNaN(mins) && mins >= 0) return mins;
   }
   return null;
+}
+
+/**
+ * Aplica exatamente a mesma regra do Banco de Horas para calcular minutos efetivos de um dia
+ * considerando Feriado e Abono (integral, meio expediente manhã/tarde ou horas personalizadas [ABONO_MIN:N]).
+ */
+export function applyHolidayAndAbsenceToDayMinutes(
+  baseMinutes: number,
+  isHolidayDay: boolean,
+  abono: Absence | undefined | null,
+  rules: CompanyPointRules
+): number {
+  if (isHolidayDay) return 0;
+  if (!abono) return Math.max(0, baseMinutes);
+
+  const customAbonoMins = extractCustomAbonoMinutes(abono.reason);
+  if (customAbonoMins !== null) {
+    return Math.max(0, baseMinutes - customAbonoMins);
+  }
+  if (abono.shift === 'manha' || abono.shift === 'tarde') {
+    const credit =
+      rules.partialAbsenceMode === 'half_expected'
+        ? Math.round(baseMinutes / 2)
+        : rules.partialAbsenceFixedMinutes ?? 240;
+    return Math.max(0, baseMinutes - credit);
+  }
+  return 0;
 }
 
 export const calculateTimeBank = (
@@ -161,26 +188,15 @@ export const calculateTimeBank = (
       }
     }
 
-    // 3. Feriados e Abonos
+    // 3. Feriados e Abonos (mesma função compartilhada com a Escala 5x2)
     const abono = getAbsence(dateStr);
     const holidayFlag = isHoliday(dateStr);
-
-    if (holidayFlag) {
-      expectedMinutesPerDay = 0;
-    } else if (abono) {
-      const customAbonoMins = extractCustomAbonoMinutes(abono.reason);
-      if (customAbonoMins !== null) {
-        expectedMinutesPerDay = Math.max(0, expectedMinutesPerDay - customAbonoMins);
-      } else if (abono.shift === 'manha' || abono.shift === 'tarde') {
-        const credit =
-          rules.partialAbsenceMode === 'half_expected'
-            ? Math.round(expectedMinutesPerDay / 2)
-            : rules.partialAbsenceFixedMinutes ?? 240;
-        expectedMinutesPerDay = Math.max(0, expectedMinutesPerDay - credit);
-      } else {
-        expectedMinutesPerDay = 0;
-      }
-    }
+    expectedMinutesPerDay = applyHolidayAndAbsenceToDayMinutes(
+      expectedMinutesPerDay,
+      holidayFlag,
+      abono,
+      rules
+    );
 
     // 4. Não cobrar horas esperadas de dias futuros sem batidas, nem do dia de hoje se ainda em andamento
     let inProgress = false;
