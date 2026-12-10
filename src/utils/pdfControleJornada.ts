@@ -1,4 +1,5 @@
 import jsPDF from 'jspdf';
+import { Absence, Holiday } from '../types';
 import { DayUnitMap } from './companyRules';
 import {
   getDayCoverageTag,
@@ -53,6 +54,8 @@ export interface ExportControleJornadaParams {
   periodStart?: string; // YYYY-MM-DD opcional
   periodEnd?: string;   // YYYY-MM-DD opcional
   dayUnits?: DayUnitMap;
+  holidays?: Holiday[];
+  absences?: Absence[];
 }
 
 /**
@@ -71,6 +74,8 @@ export function exportControleJornadaPDF({
   periodStart,
   periodEnd,
   dayUnits = {},
+  holidays = [],
+  absences = [],
 }: ExportControleJornadaParams): void {
   if (!solverResult.success || employees.length === 0) return;
 
@@ -105,18 +110,9 @@ export function exportControleJornadaPDF({
     const assign = solverResult.assignments[wIdx];
 
     // Domingo anterior à segunda da semana (para a tabela começar no Domingo como no modelo)
-    const sunBeforeMonday = new Date(
-      week.mondayDate.getFullYear(),
-      week.mondayDate.getMonth(),
-      week.mondayDate.getDate() - 1
-    );
-    const sunBeforeIso = `${sunBeforeMonday.getFullYear()}-${String(
-      sunBeforeMonday.getMonth() + 1
-    ).padStart(2, '0')}-${String(sunBeforeMonday.getDate()).padStart(2, '0')}`;
-
     const monShort = fmtBrShort(week.datesByDow[1]);
-    const satShort = fmtBrShort(week.datesByDow[6]);
-    const weekHeaderTitle = `CONTROLE DE JORNADA  |  SEMANA ${monShort} A ${satShort}${
+    const sunShort = fmtBrShort(week.datesByDow[0]);
+    const weekHeaderTitle = `CONTROLE DE JORNADA  |  SEMANA ${monShort} A ${sunShort}${
       companyName ? `  —  ${companyName.toUpperCase()}` : ''
     }`;
 
@@ -143,14 +139,61 @@ export function exportControleJornadaPDF({
           : assign.legalMaxWeeklyHours;
       const baseMinutes = Math.round(baseHours * 60);
 
-      // Monta os 7 dias da semana começando pelo Domingo (Dom, Seg, Ter, Qua, Qui, Sex, Sáb)
-      const dayOrder = [0, 1, 2, 3, 4, 5, 6];
+      // Monta os 7 dias da semana começando pela Segunda (Seg, Ter, Qua, Qui, Sex, Sáb, Dom)
+      const dayOrder = [1, 2, 3, 4, 5, 6, 0];
       let totalWorkedMin = 0;
       let offCount = 0;
       let alertDays = 0;
 
       const dayRows = dayOrder.map((dow) => {
-        const iso = dow === 0 ? sunBeforeIso : week.datesByDow[dow];
+        const iso = week.datesByDow[dow];
+        const holiday = iso ? holidays.find((h) => h.date === iso) : undefined;
+        const absence = iso
+          ? absences.find(
+              (a) => a.employee_id === emp.id && iso >= a.start_date && iso <= a.end_date
+            )
+          : undefined;
+
+        if (holiday) {
+          offCount++;
+          return {
+            dowLabel: DOW_LABELS[dow],
+            dateBr: fmtBrDate(iso),
+            isOff: true,
+            isHoliday: true,
+            isAbsence: false,
+            entrada: '',
+            iniAlmoco: '',
+            fimAlmoco: '',
+            saida: '',
+            escala: 'FERIADO',
+            intervalo: '0:00',
+            trabalhadas: '0:00',
+            acumulado: fmtHHMM(totalWorkedMin),
+            alerta: holiday.name.substring(0, 14),
+          };
+        }
+
+        if (absence) {
+          offCount++;
+          return {
+            dowLabel: DOW_LABELS[dow],
+            dateBr: fmtBrDate(iso),
+            isOff: true,
+            isHoliday: false,
+            isAbsence: true,
+            entrada: '',
+            iniAlmoco: '',
+            fimAlmoco: '',
+            saida: '',
+            escala: 'ABONO',
+            intervalo: '0:00',
+            trabalhadas: '0:00',
+            acumulado: fmtHHMM(totalWorkedMin),
+            alerta: (absence.reason || 'Abono').substring(0, 14),
+          };
+        }
+
         const isSunday = dow === 0;
         const isSatOff =
           dow === 6 &&
@@ -168,15 +211,17 @@ export function exportControleJornadaPDF({
             dowLabel: DOW_LABELS[dow],
             dateBr: fmtBrDate(iso),
             isOff: true,
+            isHoliday: false,
+            isAbsence: false,
             entrada: '',
             iniAlmoco: '',
             fimAlmoco: '',
             saida: '',
-            escala: 'Folga',
+            escala: isSunday ? 'DSR' : 'Folga',
             intervalo: '0:00',
             trabalhadas: '0:00',
             acumulado: fmtHHMM(totalWorkedMin),
-            alerta: 'Folga',
+            alerta: isSunday ? 'DSR' : 'Folga',
           };
         }
 
@@ -375,7 +420,11 @@ export function exportControleJornadaPDF({
           const w = colDefs[cIdx].w;
           // Cor de fundo das colunas de horário/escala
           if (cIdx >= 1 && cIdx <= 5) {
-            if (r.isOff) {
+            if ((r as any).isHoliday) {
+              doc.setFillColor(254, 240, 138); // amarelo (Feriado)
+            } else if ((r as any).isAbsence) {
+              doc.setFillColor(207, 250, 254); // ciano suave (Abono)
+            } else if (r.isOff) {
               doc.setFillColor(246, 237, 217); // bege suave (Folga)
             } else if ((r as any).covTag) {
               doc.setFillColor(254, 226, 226); // vermelho suave (COHAB)
@@ -391,7 +440,11 @@ export function exportControleJornadaPDF({
           doc.setDrawColor(215, 222, 230);
           doc.rect(tx, y, w, rowH);
 
-          if ((r as any).covTag && cIdx >= 1 && cIdx <= 5) {
+          if ((r as any).isHoliday && cIdx >= 1 && cIdx <= 5) {
+            doc.setTextColor(133, 77, 14);
+          } else if ((r as any).isAbsence && cIdx >= 1 && cIdx <= 5) {
+            doc.setTextColor(21, 94, 117);
+          } else if ((r as any).covTag && cIdx >= 1 && cIdx <= 5) {
             doc.setTextColor(185, 28, 28);
           } else if (cIdx === 5 && (r as any).unitLabel === 'COHAB') {
             doc.setTextColor(30, 64, 175);

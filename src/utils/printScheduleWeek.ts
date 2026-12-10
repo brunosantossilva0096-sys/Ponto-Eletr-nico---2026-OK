@@ -9,6 +9,7 @@ import {
   WeekAssignment,
   WeekRange,
 } from './scheduleSolver5x2';
+import { Absence, Holiday } from '../types';
 import {
   DayUnitMap,
   EmployeeVacation,
@@ -29,6 +30,8 @@ export function printScheduleWeekHtml(params: {
   internalHalfOffs?: InternalHalfOffMap;
   vacations?: EmployeeVacation[];
   dayUnits?: DayUnitMap;
+  holidays?: Holiday[];
+  absences?: Absence[];
 }) {
   const {
     week,
@@ -42,6 +45,8 @@ export function printScheduleWeekHtml(params: {
     internalHalfOffs,
     vacations = [],
     dayUnits = {},
+    holidays = [],
+    absences = [],
     titlePrefix = scheduleMode === 'interna' ? 'Escala Interna 5x2' : 'Escala 5x2 Vigente',
   } = params;
 
@@ -82,11 +87,29 @@ export function printScheduleWeekHtml(params: {
         return `<div class="unit-tag ${cls}">${u}</div>`;
       };
 
+      const findHoliday = (iso: string) => (iso ? holidays.find((h) => h.date === iso) : undefined);
+      const findAbsence = (iso: string) =>
+        iso
+          ? absences.find(
+              (a) => a.employee_id === emp.id && iso >= a.start_date && iso <= a.end_date
+            )
+          : undefined;
+
       const weekdayCells = ALL_WEEKDAYS.map((d) => {
         const dayIso = week.datesByDow[d] || '';
+        const holiday = findHoliday(dayIso);
+        if (holiday) {
+          return `<td class="feriado"><div>FERIADO</div><div class="sub">${holiday.name}</div></td>`;
+        }
         const isVacDay = vacations.some((v) => v.employeeId === emp.id && isDateInVacation(v, dayIso));
         if (isVacDay) {
           return `<td class="ferias">FÉRIAS</td>`;
+        }
+        const absence = findAbsence(dayIso);
+        if (absence) {
+          const shiftSuffix =
+            absence.shift === 'manha' ? ' (MANHÃ)' : absence.shift === 'tarde' ? ' (TARDE)' : '';
+          return `<td class="abono"><div>ABONO${shiftSuffix}</div><div class="sub">${absence.reason || 'Justificado'}</div></td>`;
         }
         const internalOv =
           scheduleMode === 'interna'
@@ -110,6 +133,8 @@ export function printScheduleWeekHtml(params: {
       }).join('');
 
       const satDayIso = week.datesByDow[6] || '';
+      const satHoliday = findHoliday(satDayIso);
+      const satAbsence = findAbsence(satDayIso);
       const isSatVac = vacations.some((v) => v.employeeId === emp.id && isDateInVacation(v, satDayIso));
       const satInternal =
         scheduleMode === 'interna'
@@ -122,8 +147,12 @@ export function printScheduleWeekHtml(params: {
           ? false
           : satOff;
       const satTag = !effectiveSatOff && !satInternal ? getDayCoverageTag(emp, 6, assignment, employees) : null;
-      const satCell = isSatVac
+      const satCell = satHoliday
+        ? `<td class="feriado"><div>FERIADO</div><div class="sub">${satHoliday.name}</div></td>`
+        : isSatVac
         ? `<td class="ferias">FÉRIAS</td>`
+        : satAbsence
+        ? `<td class="abono"><div>ABONO</div><div class="sub">${satAbsence.reason || 'Justificado'}</div></td>`
         : satInternal === 'morning'
           ? `<td class="half-morning"><div>½ FOLGA MANHÃ</div><div class="sub">Trab: Tarde</div>${renderDayUnitHtml(6)}</td>`
           : satInternal === 'afternoon'
@@ -197,10 +226,12 @@ export function printScheduleWeekHtml(params: {
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     th, td { border: 1px solid #cbd5e1 !important; padding: 8px 6px; text-align: center; }
     th { background-color: #1e3a5f !important; color: #ffffff !important; font-weight: bold; }
-    tbody tr:nth-child(even) td:not(.folga):not(.half-morning):not(.half-afternoon):not(.dsr):not(.cohab):not(.ferias) { background-color: #f8fafc !important; }
+    tbody tr:nth-child(even) td:not(.folga):not(.half-morning):not(.half-afternoon):not(.dsr):not(.cohab):not(.ferias):not(.feriado):not(.abono) { background-color: #f8fafc !important; }
     td.name { text-align: left; font-weight: bold; color: #0f172a; }
     tbody tr td.folga { background-color: #d1fae5 !important; color: #065f46 !important; font-weight: bold; }
     tbody tr td.ferias { background-color: #ffedd5 !important; color: #9a3412 !important; font-weight: bold; }
+    tbody tr td.feriado { background-color: #fef08a !important; color: #854d0e !important; font-weight: bold; }
+    tbody tr td.abono { background-color: #cffafe !important; color: #155e75 !important; font-weight: bold; }
     tbody tr td.half-morning { background-color: #e0f2fe !important; color: #075985 !important; font-weight: bold; }
     tbody tr td.half-afternoon { background-color: #f3e8ff !important; color: #6b21a8 !important; font-weight: bold; }
     tbody tr td.dsr { background-color: #fef3c7 !important; color: #92400e !important; font-weight: bold; }
@@ -217,6 +248,8 @@ export function printScheduleWeekHtml(params: {
       th { background-color: #1e3a5f !important; color: #ffffff !important; }
       tbody tr td.folga { background-color: #d1fae5 !important; color: #065f46 !important; }
       tbody tr td.ferias { background-color: #ffedd5 !important; color: #9a3412 !important; }
+      tbody tr td.feriado { background-color: #fef08a !important; color: #854d0e !important; }
+      tbody tr td.abono { background-color: #cffafe !important; color: #155e75 !important; }
       tbody tr td.half-morning { background-color: #e0f2fe !important; color: #075985 !important; }
       tbody tr td.half-afternoon { background-color: #f3e8ff !important; color: #6b21a8 !important; }
       tbody tr td.dsr { background-color: #fef3c7 !important; color: #92400e !important; }

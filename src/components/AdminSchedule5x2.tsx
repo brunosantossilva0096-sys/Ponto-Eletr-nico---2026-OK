@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import jsPDF from 'jspdf';
 import { supabase } from '../supabaseClient';
-import { AdminUser, Company, Employee } from '../types';
+import { Absence, AdminUser, Company, Employee, Holiday } from '../types';
 import {
   Calendar,
   Lock,
@@ -227,6 +227,8 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
   const [companies, setCompanies] = useState<Company[]>([]);
   const [allRawDbEmployees, setAllRawDbEmployees] = useState<Employee[]>([]);
   const [dbEmployees, setDbEmployees] = useState<Employee[]>([]);
+  const [dbHolidays, setDbHolidays] = useState<Holiday[]>([]);
+  const [dbAbsences, setDbAbsences] = useState<Absence[]>([]);
   const [dbLoaded, setDbLoaded] = useState(false);
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>(loggedAdmin.company_id || '');
 
@@ -237,16 +239,21 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
     const fetchCompanyData = async () => {
       let compQuery = supabase.from('companies').select('*').order('name');
       let empQuery = supabase.from('employees').select('*, companies(*)').order('name');
+      const holQuery = supabase.from('holidays').select('*').order('date', { ascending: true });
+      const absQuery = supabase.from('absences').select('*').order('start_date', { ascending: false });
       if (loggedAdmin.company_id) {
         compQuery = compQuery.eq('id', loggedAdmin.company_id);
         empQuery = empQuery.eq('company_id', loggedAdmin.company_id);
       }
-      const [{ data: compData }, { data: empData }] = await Promise.all([compQuery, empQuery]);
+      const [{ data: compData }, { data: empData }, { data: holData }, { data: absData }] =
+        await Promise.all([compQuery, empQuery, holQuery, absQuery]);
       if (compData) setCompanies(compData);
       if (empData) {
         setAllRawDbEmployees(empData as Employee[]);
         setDbEmployees(empData.filter((e: Employee) => e.role !== 'Admin' && !isEmployeeInactive(e)));
       }
+      if (holData) setDbHolidays(holData as Holiday[]);
+      if (absData) setDbAbsences(absData as Absence[]);
       setDbLoaded(true);
     };
     fetchCompanyData();
@@ -1993,6 +2000,8 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       internalHalfOffs: resolvedInternalByWeek,
       vacations,
       dayUnits,
+      holidays: dbHolidays,
+      absences: dbAbsences,
     });
   };
 
@@ -2030,6 +2039,8 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
       periodStart: pdfStartDate || undefined,
       periodEnd: pdfEndDate || undefined,
       dayUnits,
+      holidays: dbHolidays,
+      absences: dbAbsences,
     });
     setShowPdfPeriodModal(false);
   };
@@ -2852,6 +2863,19 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                               let weekWorkedMin = 0;
                               for (const d of [1, 2, 3, 4, 5, 6] as const) {
                                 const dIso = week.datesByDow[d];
+                                if (dbHolidays.some((h) => h.date === dIso)) {
+                                  continue;
+                                }
+                                if (
+                                  dbAbsences.some(
+                                    (a) =>
+                                      a.employee_id === emp.id &&
+                                      dIso >= a.start_date &&
+                                      dIso <= a.end_date
+                                  )
+                                ) {
+                                  continue;
+                                }
                                 if (vacations.some((v) => v.employeeId === emp.id && isDateInVacation(v, dIso))) {
                                   continue;
                                 }
@@ -3051,9 +3075,19 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                   {ALL_WEEKDAYS.map((d) => {
                                     const baseIsOff = offDay === d;
                                     const iso = week.datesByDow[d];
+                                    const dayHoliday = iso ? dbHolidays.find((h) => h.date === iso) : undefined;
+                                    const dayAbsence = iso
+                                      ? dbAbsences.find(
+                                          (a) =>
+                                            a.employee_id === emp.id &&
+                                            iso >= a.start_date &&
+                                            iso <= a.end_date
+                                        )
+                                      : undefined;
                                     const isVacDay = vacations.some(
                                       (v) => v.employeeId === emp.id && isDateInVacation(v, iso)
                                     );
+                                    const isBlockedSpecial = Boolean(dayHoliday || isVacDay || dayAbsence);
                                     const internalOverride =
                                       scheduleMode === 'interna'
                                         ? resolvedInternalByWeek[week.weekKey]?.[emp.id]?.[d]
@@ -3089,7 +3123,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                       <td
                                         key={d}
                                         onClick={() => {
-                                          if (isVacDay) return;
+                                          if (isBlockedSpecial) return;
                                           if (scheduleMode === 'interna') {
                                             handleCycleInternalCell(
                                               week.weekKey,
@@ -3102,15 +3136,19 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                           }
                                         }}
                                         title={
-                                          isVacDay
+                                          dayHoliday
+                                            ? `FERIADO: ${dayHoliday.name}`
+                                            : isVacDay
                                             ? `${emp.name} está de FÉRIAS nesta data`
+                                            : dayAbsence
+                                            ? `ABONO: ${dayAbsence.reason || 'Justificado'}`
                                             : scheduleMode === 'interna'
                                             ? `Escala Interna${isInternalManual ? ' (Trava Manual)' : ' (Automático)'}: clique para alternar (½ Manhã → ½ Tarde → Folga → Trabalha → Automático)`
                                             : isOff && isManual
                                             ? 'Clique para remover folga manual e voltar ao automático'
                                             : `Clique para definir FOLGA manual de ${emp.name} nesta ${WEEKDAY_LABELS[d]} | Intervalo: ${empShift.breakStart}–${empShift.breakEnd}`
                                         }
-                                        className={`py-2 px-1.5 text-center ${isVacDay ? '' : 'cursor-pointer'} select-none ${
+                                        className={`py-2 px-1.5 text-center ${isBlockedSpecial ? '' : 'cursor-pointer'} select-none ${
                                           isSelectedStartDay(iso)
                                             ? 'bg-emerald-50/70'
                                             : isDayBeforeStart(iso)
@@ -3118,9 +3156,23 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                             : ''
                                         }`}
                                       >
-                                        {isVacDay ? (
+                                        {dayHoliday ? (
+                                          <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-yellow-200 text-yellow-900 border border-yellow-400 font-bold text-[10px] leading-tight">
+                                            <span>FERIADO</span>
+                                            <span className="text-[9px] font-semibold truncate max-w-[90px]">
+                                              {dayHoliday.name}
+                                            </span>
+                                          </span>
+                                        ) : isVacDay ? (
                                           <span className="inline-block px-2.5 py-1 rounded-lg bg-orange-100 text-orange-800 border border-orange-300 font-bold text-[11px]">
                                             FÉRIAS
+                                          </span>
+                                        ) : dayAbsence ? (
+                                          <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-cyan-100 text-cyan-900 border border-cyan-300 font-bold text-[10px] leading-tight">
+                                            <span>ABONO</span>
+                                            <span className="text-[9px] font-semibold truncate max-w-[90px]">
+                                              {dayAbsence.reason || 'Justificado'}
+                                            </span>
                                           </span>
                                         ) : internalOverride === 'morning' ? (
                                           <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-sky-100 text-sky-800 border border-sky-300 font-bold text-[10px] leading-tight">
@@ -3191,9 +3243,21 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                   })}
                                   {(() => {
                                     const satIso = week.datesByDow[6];
+                                    const satHoliday = satIso
+                                      ? dbHolidays.find((h) => h.date === satIso)
+                                      : undefined;
+                                    const satAbsence = satIso
+                                      ? dbAbsences.find(
+                                          (a) =>
+                                            a.employee_id === emp.id &&
+                                            satIso >= a.start_date &&
+                                            satIso <= a.end_date
+                                        )
+                                      : undefined;
                                     const isSatVac = vacations.some(
                                       (v) => v.employeeId === emp.id && isDateInVacation(v, satIso)
                                     );
+                                    const isSatBlocked = Boolean(satHoliday || isSatVac || satAbsence);
                                     const satInternal =
                                       scheduleMode === 'interna'
                                         ? resolvedInternalByWeek[week.weekKey]?.[emp.id]?.[6]
@@ -3212,7 +3276,7 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                     return (
                                       <td
                                         onClick={() => {
-                                          if (isSatVac) return;
+                                          if (isSatBlocked) return;
                                           if (scheduleMode === 'interna') {
                                             handleCycleInternalCell(
                                               week.weekKey,
@@ -3225,13 +3289,17 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                           }
                                         }}
                                         title={
-                                          isSatVac
+                                          satHoliday
+                                            ? `FERIADO: ${satHoliday.name}`
+                                            : isSatVac
                                             ? `${emp.name} está de FÉRIAS nesta data`
+                                            : satAbsence
+                                            ? `ABONO: ${satAbsence.reason || 'Justificado'}`
                                             : scheduleMode === 'interna'
                                             ? 'Escala Interna: clique para alternar (½ Manhã → ½ Tarde → Folga → Trabalha → Automático)'
                                             : 'Clique para fixar/alternar folga manual no Sábado nesta semana'
                                         }
-                                        className={`py-2 px-1.5 text-center ${isSatVac ? '' : 'cursor-pointer'} select-none ${
+                                        className={`py-2 px-1.5 text-center ${isSatBlocked ? '' : 'cursor-pointer'} select-none ${
                                           isSelectedStartDay(satIso)
                                             ? 'bg-emerald-50/70'
                                             : isDayBeforeStart(satIso)
@@ -3239,9 +3307,23 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                                             : ''
                                         }`}
                                       >
-                                        {isSatVac ? (
+                                        {satHoliday ? (
+                                          <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-yellow-200 text-yellow-900 border border-yellow-400 font-bold text-[10px] leading-tight">
+                                            <span>FERIADO</span>
+                                            <span className="text-[9px] font-semibold truncate max-w-[90px]">
+                                              {satHoliday.name}
+                                            </span>
+                                          </span>
+                                        ) : isSatVac ? (
                                           <span className="inline-block px-2.5 py-1 rounded-lg bg-orange-100 text-orange-800 border border-orange-300 font-bold text-[11px]">
                                             FÉRIAS
+                                          </span>
+                                        ) : satAbsence ? (
+                                          <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-cyan-100 text-cyan-900 border border-cyan-300 font-bold text-[10px] leading-tight">
+                                            <span>ABONO</span>
+                                            <span className="text-[9px] font-semibold truncate max-w-[90px]">
+                                              {satAbsence.reason || 'Justificado'}
+                                            </span>
                                           </span>
                                         ) : satInternal === 'morning' ? (
                                           <span className="inline-flex flex-col items-center px-2 py-1 rounded-lg bg-sky-100 text-sky-800 border border-sky-300 font-bold text-[10px] leading-tight">
