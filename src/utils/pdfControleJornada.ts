@@ -287,21 +287,34 @@ export function exportControleJornadaPDF({
             : '';
         const unitLabel = rawDayUnit ? rawDayUnit.toUpperCase() : '';
 
+        const cleanAbsenceReason = absence
+          ? (absence.reason || 'Abono').replace(/\[ABONO_MIN:\d+\]\s*/g, '').trim() || 'Abono'
+          : '';
+        const partialAbsenceLabel = absence
+          ? absence.shift === 'manha'
+            ? 'ABONO MANHÃ'
+            : absence.shift === 'tarde'
+            ? 'ABONO TARDE'
+            : 'ABONO PARC.'
+          : '';
+
         return {
           dowLabel: DOW_LABELS[dow],
           dateBr: fmtBrDate(iso),
           isOff: false,
+          isHoliday: false,
+          isAbsence: Boolean(absence),
           covTag: covTag?.label || null,
           unitLabel: unitLabel || null,
           entrada,
           iniAlmoco: iniAlmoco || '-',
           fimAlmoco: fimAlmoco || '-',
           saida,
-          escala: covTag ? covTag.label : unitLabel || 'Trabalho',
+          escala: absence ? partialAbsenceLabel : covTag ? covTag.label : unitLabel || 'Trabalho',
           intervalo: fmtHHMM(breakMin),
           trabalhadas: fmtHHMM(workedMin),
           acumulado: fmtHHMM(totalWorkedMin),
-          alerta: isAlert ? 'ALERTA' : 'OK',
+          alerta: absence ? cleanAbsenceReason.substring(0, 14) : isAlert ? 'ALERTA' : 'OK',
         };
       });
 
