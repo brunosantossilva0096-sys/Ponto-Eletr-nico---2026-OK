@@ -2525,7 +2525,8 @@ export const AdminSchedule5x2: React.FC<{ loggedAdmin: AdminUser }> = ({ loggedA
                 <span>
                   Usar automaticamente as folgas e horários desta <strong>Escala 5x2</strong> nas abas{' '}
                   <strong>Relatórios (Faltas)</strong>, <strong>Banco de Horas</strong> e{' '}
-                  <strong>Batidas Automáticas</strong>
+                  <strong>Batidas Automáticas</strong>{' '}
+                  <span className="text-emerald-700 font-semibold">(a partir de 14/12/2026 — datas anteriores inalteradas)</span>
                 </span>
               </label>
 

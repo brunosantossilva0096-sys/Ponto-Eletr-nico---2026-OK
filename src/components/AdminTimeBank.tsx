@@ -415,17 +415,29 @@ export const AdminTimeBank = ({ loggedAdmin }: { loggedAdmin?: AdminUser }) => {
               </div>
 
               <div className="p-3 rounded-lg bg-industrial-bg/50 border border-industrial-border space-y-2">
-                <label className="flex items-center gap-2 cursor-pointer font-medium text-industrial-text">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-2 cursor-pointer font-medium text-industrial-text">
+                    <input
+                      type="checkbox"
+                      checked={rules.useSchedule5x2InReportsAndTimeBank}
+                      onChange={(e) =>
+                        updateRules({ useSchedule5x2InReportsAndTimeBank: e.target.checked })
+                      }
+                      className="w-4 h-4 accent-emerald-600"
+                    />
+                    <span>Respeitar folgas e horários da Escala 5x2 a partir de</span>
+                  </label>
                   <input
-                    type="checkbox"
-                    checked={rules.useSchedule5x2InReportsAndTimeBank}
+                    type="date"
+                    value={rules.schedule5x2StartDate || '2026-12-14'}
                     onChange={(e) =>
-                      updateRules({ useSchedule5x2InReportsAndTimeBank: e.target.checked })
+                      updateRules({ schedule5x2StartDate: e.target.value || '2026-12-14' })
                     }
-                    className="w-4 h-4 accent-emerald-600"
+                    disabled={!rules.useSchedule5x2InReportsAndTimeBank}
+                    className="px-2 py-1 rounded-lg border border-industrial-border bg-white text-xs font-semibold outline-none focus:border-cyber-emerald disabled:opacity-50"
+                    title="Datas anteriores a esta data não serão modificadas pela Escala 5x2"
                   />
-                  <span>Respeitar folgas e horários da Escala 5x2</span>
-                </label>
+                </div>
                 <label className="flex items-center gap-2 cursor-pointer font-medium text-industrial-text">
                   <input
                     type="checkbox"

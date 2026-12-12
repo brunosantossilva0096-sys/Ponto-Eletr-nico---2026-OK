@@ -239,6 +239,7 @@ export interface TimeBankAdjustment {
 
 export interface CompanyPointRules {
   useSchedule5x2InReportsAndTimeBank: boolean;
+  schedule5x2StartDate?: string; // YYYY-MM-DD (padrão '2026-12-14' — datas anteriores não são alteradas pela Escala 5x2)
   cltDailyToleranceMinutes: number; // 0 = exato, 10 = CLT Art. 58 §1º, ou qualquer valor
   partialAbsenceMode: 'fixed_minutes' | 'half_expected';
   partialAbsenceFixedMinutes: number; // Padrão: 240 (4h)
@@ -249,6 +250,7 @@ export interface CompanyPointRules {
 
 export const DEFAULT_COMPANY_RULES: CompanyPointRules = {
   useSchedule5x2InReportsAndTimeBank: true,
+  schedule5x2StartDate: '2026-12-14',
   cltDailyToleranceMinutes: 0,
   partialAbsenceMode: 'fixed_minutes',
   partialAbsenceFixedMinutes: 240,
@@ -411,6 +413,11 @@ export function resolveEmployeeDayFrom5x2(
   const rules = loadCompanyRules(companyId);
   const shouldUse = forceUse5x2 !== undefined ? forceUse5x2 : rules.useSchedule5x2InReportsAndTimeBank;
   if (!shouldUse) return null;
+
+  // Aplica a Escala 5x2 no Banco de Horas / Relatórios apenas a partir da data de vigência (padrão 14/12/2026);
+  // datas anteriores permanecem inalteradas usando o cadastro normal do funcionário.
+  const effectiveStartDate = rules.schedule5x2StartDate || '2026-12-14';
+  if (!dateStr || dateStr < effectiveStartDate) return null;
 
   const cfg = loadRawStoredSchedule5x2(companyId);
   if (!cfg || cfg.employees.length === 0) return null;
