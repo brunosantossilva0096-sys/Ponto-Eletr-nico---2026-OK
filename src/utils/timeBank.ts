@@ -132,10 +132,20 @@ export const calculateTimeBank = (
       rules.useSchedule5x2InReportsAndTimeBank
     );
 
+    const hasActiveCustomDays = Boolean(
+      employee.schedule_type === 'custom' &&
+        employee.custom_schedule &&
+        Object.entries(employee.custom_schedule).some(
+          ([k, s]: [string, any]) => /^\d+$/.test(k) && s?.active
+        )
+    );
+
     if (useEmpLegacyToday && empLegacy) {
       const legDays = empLegacy.work_days && empLegacy.work_days.length > 0
         ? empLegacy.work_days
-        : employee.work_days || [1, 2, 3, 4, 5, 6];
+        : employee.work_days && employee.work_days.length > 0
+        ? employee.work_days
+        : [1, 2, 3, 4, 5];
       if (legDays.includes(dayOfWeek)) {
         const legWorkMins = calcShiftWorkMinutes(
           empLegacy.work_start,
@@ -159,7 +169,7 @@ export const calculateTimeBank = (
           resolved5x2.workEnd
         );
       }
-    } else if (employee.schedule_type === 'custom' && employee.custom_schedule) {
+    } else if (hasActiveCustomDays && employee.custom_schedule) {
       const schedule = employee.custom_schedule[dayOfWeek];
       if (schedule?.active) {
         const workMins = calcShiftWorkMinutes(
@@ -192,14 +202,18 @@ export const calculateTimeBank = (
         }
       }
     } else {
-      if (!employee.work_days || employee.work_days.includes(dayOfWeek)) {
+      const effectiveWorkDays =
+        employee.work_days && employee.work_days.length > 0
+          ? employee.work_days
+          : [1, 2, 3, 4, 5];
+      if (effectiveWorkDays.includes(dayOfWeek)) {
         const workMins = calcShiftWorkMinutes(
           employee.work_start,
           employee.break_start,
           employee.break_end,
           employee.work_end
         );
-        const activeDaysPerWeek = employee.work_days ? employee.work_days.length : 5;
+        const activeDaysPerWeek = effectiveWorkDays.length;
         const effectiveWeekly =
           dateStr < globalCutoff &&
           rules.useLegacyHoursBeforeCutoff !== false &&
