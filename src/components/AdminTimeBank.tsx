@@ -438,6 +438,34 @@ export const AdminTimeBank = ({ loggedAdmin }: { loggedAdmin?: AdminUser }) => {
                     title="Datas anteriores a esta data não serão modificadas pela Escala 5x2"
                   />
                 </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-2 cursor-pointer font-medium text-industrial-text">
+                    <input
+                      type="checkbox"
+                      checked={rules.useLegacyHoursBeforeCutoff !== false}
+                      onChange={(e) =>
+                        updateRules({ useLegacyHoursBeforeCutoff: e.target.checked })
+                      }
+                      className="w-4 h-4 accent-emerald-600"
+                    />
+                    <span>Antes de {formatDateBr(rules.schedule5x2StartDate || '2026-12-14')}, manter contagem antiga de</span>
+                  </label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={48}
+                    value={rules.legacyWeeklyHoursBeforeCutoff ?? 44}
+                    onChange={(e) =>
+                      updateRules({
+                        legacyWeeklyHoursBeforeCutoff: Math.max(10, Math.min(48, Number(e.target.value) || 44)),
+                      })
+                    }
+                    disabled={rules.useLegacyHoursBeforeCutoff === false}
+                    className="w-16 px-2 py-1 rounded-lg border border-industrial-border bg-white text-xs font-bold text-center outline-none focus:border-cyber-emerald disabled:opacity-50"
+                    title="Carga horária semanal antiga (antes de 14/12/2026)"
+                  />
+                  <span className="text-industrial-muted">h/sem (e nova carga a partir da data)</span>
+                </div>
                 <label className="flex items-center gap-2 cursor-pointer font-medium text-industrial-text">
                   <input
                     type="checkbox"

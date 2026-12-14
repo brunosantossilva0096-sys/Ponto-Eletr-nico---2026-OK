@@ -2,6 +2,7 @@ import { Employee, TimeLog, Holiday, Absence } from '../types';
 import { calcShiftWorkMinutes, toLocalDateStr } from './dateUtils';
 import {
   CompanyPointRules,
+  getEmployeeLegacySchedule,
   loadCompanyRules,
   resolveEmployeeDayFrom5x2,
   TimeBankAdjustment,
@@ -114,9 +115,16 @@ export const calculateTimeBank = (
     const isFutureDay = dateStr > todayStr;
     const isToday = dateStr === todayStr;
 
-    // 1. Calcula minutos esperados (Escala 5x2 ativa OU cadastro do funcionário)
+    // 1. Calcula minutos esperados:
+    //    - Antes da data de transição (padrão 14/12/2026): respeita a Jornada Anterior (ex: 44h) se configurada
+    //    - A partir da data de transição (14/12/2026): usa Escala 5x2 (se ativa) ou a nova jornada cadastrada (ex: 42h)
     let expectedMinutesPerDay = 0;
     let isOff5x2 = false;
+
+    const empLegacy = getEmployeeLegacySchedule(employee);
+    const globalCutoff = rules.schedule5x2StartDate || '2026-12-14';
+    const empLegacyCutoff = empLegacy?.cutoffDate || globalCutoff;
+    const useEmpLegacyToday = Boolean(empLegacy?.enabled && dateStr < empLegacyCutoff);
 
     const resolved5x2 = resolveEmployeeDayFrom5x2(
       employee,
@@ -124,7 +132,22 @@ export const calculateTimeBank = (
       rules.useSchedule5x2InReportsAndTimeBank
     );
 
-    if (resolved5x2 && resolved5x2.foundIn5x2) {
+    if (useEmpLegacyToday && empLegacy) {
+      const legDays = empLegacy.work_days && empLegacy.work_days.length > 0
+        ? empLegacy.work_days
+        : employee.work_days || [1, 2, 3, 4, 5, 6];
+      if (legDays.includes(dayOfWeek)) {
+        const legWorkMins = calcShiftWorkMinutes(
+          empLegacy.work_start,
+          empLegacy.break_start,
+          empLegacy.break_end,
+          empLegacy.work_end
+        );
+        const legFallback =
+          legDays.length > 0 ? Math.round(((empLegacy.weekly_hours || 44) / legDays.length) * 60) : 0;
+        expectedMinutesPerDay = legWorkMins > 0 ? legWorkMins : legFallback;
+      }
+    } else if (resolved5x2 && resolved5x2.foundIn5x2) {
       if (!resolved5x2.isWorkDay) {
         expectedMinutesPerDay = 0;
         isOff5x2 = resolved5x2.offReason === 'FOLGA_5X2';
@@ -145,10 +168,28 @@ export const calculateTimeBank = (
           schedule.break_end,
           schedule.work_end
         );
-        const activeCount = Object.values(employee.custom_schedule).filter((s: any) => s?.active).length;
+        const activeCount = Object.entries(employee.custom_schedule).filter(
+          ([k, s]: [string, any]) => /^\d+$/.test(k) && s?.active
+        ).length;
+        const effectiveWeekly =
+          dateStr < globalCutoff &&
+          rules.useLegacyHoursBeforeCutoff !== false &&
+          (employee.weekly_hours || 44) < (rules.legacyWeeklyHoursBeforeCutoff || 44)
+            ? rules.legacyWeeklyHoursBeforeCutoff || 44
+            : employee.weekly_hours || 44;
         const fallback =
-          activeCount > 0 ? Math.round(((employee.weekly_hours || 44) / activeCount) * 60) : 0;
-        expectedMinutesPerDay = workMins > 0 ? workMins : fallback;
+          activeCount > 0 ? Math.round((effectiveWeekly / activeCount) * 60) : 0;
+        if (
+          dateStr < globalCutoff &&
+          rules.useLegacyHoursBeforeCutoff !== false &&
+          workMins > 0 &&
+          (employee.weekly_hours || 44) < (rules.legacyWeeklyHoursBeforeCutoff || 44)
+        ) {
+          const ratio = (rules.legacyWeeklyHoursBeforeCutoff || 44) / (employee.weekly_hours || 42);
+          expectedMinutesPerDay = Math.round(workMins * ratio);
+        } else {
+          expectedMinutesPerDay = workMins > 0 ? workMins : fallback;
+        }
       }
     } else {
       if (!employee.work_days || employee.work_days.includes(dayOfWeek)) {
@@ -159,11 +200,27 @@ export const calculateTimeBank = (
           employee.work_end
         );
         const activeDaysPerWeek = employee.work_days ? employee.work_days.length : 5;
+        const effectiveWeekly =
+          dateStr < globalCutoff &&
+          rules.useLegacyHoursBeforeCutoff !== false &&
+          (employee.weekly_hours || 44) < (rules.legacyWeeklyHoursBeforeCutoff || 44)
+            ? rules.legacyWeeklyHoursBeforeCutoff || 44
+            : employee.weekly_hours || 44;
         const fallback =
           activeDaysPerWeek > 0
-            ? Math.round(((employee.weekly_hours || 44) / activeDaysPerWeek) * 60)
+            ? Math.round((effectiveWeekly / activeDaysPerWeek) * 60)
             : 0;
-        expectedMinutesPerDay = workMins > 0 ? workMins : fallback;
+        if (
+          dateStr < globalCutoff &&
+          rules.useLegacyHoursBeforeCutoff !== false &&
+          workMins > 0 &&
+          (employee.weekly_hours || 44) < (rules.legacyWeeklyHoursBeforeCutoff || 44)
+        ) {
+          const ratio = (rules.legacyWeeklyHoursBeforeCutoff || 44) / (employee.weekly_hours || 42);
+          expectedMinutesPerDay = Math.round(workMins * ratio);
+        } else {
+          expectedMinutesPerDay = workMins > 0 ? workMins : fallback;
+        }
       }
     }
 

@@ -237,9 +237,38 @@ export interface TimeBankAdjustment {
   reason: string;
 }
 
+export interface EmployeeLegacySchedule {
+  enabled: boolean;
+  cutoffDate: string; // YYYY-MM-DD (padrão '2026-12-14' — datas anteriores usam esta jornada antiga)
+  weekly_hours: number; // ex: 44
+  work_start?: string | null;
+  break_start?: string | null;
+  break_end?: string | null;
+  work_end?: string | null;
+  work_days?: number[];
+}
+
+export function getEmployeeLegacySchedule(emp?: Employee | null): EmployeeLegacySchedule | null {
+  if (!emp?.custom_schedule || typeof emp.custom_schedule !== 'object') return null;
+  const raw = (emp.custom_schedule as any)._legacy_before_cutoff;
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    enabled: Boolean(raw.enabled),
+    cutoffDate: raw.cutoffDate || '2026-12-14',
+    weekly_hours: Number(raw.weekly_hours) || 44,
+    work_start: raw.work_start || null,
+    break_start: raw.break_start || null,
+    break_end: raw.break_end || null,
+    work_end: raw.work_end || null,
+    work_days: Array.isArray(raw.work_days) ? raw.work_days : undefined,
+  };
+}
+
 export interface CompanyPointRules {
   useSchedule5x2InReportsAndTimeBank: boolean;
   schedule5x2StartDate?: string; // YYYY-MM-DD (padrão '2026-12-14' — datas anteriores não são alteradas pela Escala 5x2)
+  useLegacyHoursBeforeCutoff?: boolean; // Padrão: true — preserva carga antiga (44h) antes da data de corte
+  legacyWeeklyHoursBeforeCutoff?: number; // Padrão: 44
   cltDailyToleranceMinutes: number; // 0 = exato, 10 = CLT Art. 58 §1º, ou qualquer valor
   partialAbsenceMode: 'fixed_minutes' | 'half_expected';
   partialAbsenceFixedMinutes: number; // Padrão: 240 (4h)
@@ -251,6 +280,8 @@ export interface CompanyPointRules {
 export const DEFAULT_COMPANY_RULES: CompanyPointRules = {
   useSchedule5x2InReportsAndTimeBank: true,
   schedule5x2StartDate: '2026-12-14',
+  useLegacyHoursBeforeCutoff: true,
+  legacyWeeklyHoursBeforeCutoff: 44,
   cltDailyToleranceMinutes: 0,
   partialAbsenceMode: 'fixed_minutes',
   partialAbsenceFixedMinutes: 240,

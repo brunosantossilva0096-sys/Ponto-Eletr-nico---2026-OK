@@ -248,6 +248,13 @@ export const AdminPanel = ({
   const [workEnd, setWorkEnd] = useState('');
   const [workDays, setWorkDays] = useState<number[]>([1, 2, 3, 4, 5]);
   const [weeklyHours, setWeeklyHours] = useState<number>(44);
+  const [legacyEnabled, setLegacyEnabled] = useState<boolean>(false);
+  const [legacyCutoffDate, setLegacyCutoffDate] = useState<string>('2026-12-14');
+  const [legacyWeeklyHours, setLegacyWeeklyHours] = useState<number>(44);
+  const [legacyWorkStart, setLegacyWorkStart] = useState<string>('');
+  const [legacyBreakStart, setLegacyBreakStart] = useState<string>('');
+  const [legacyBreakEnd, setLegacyBreakEnd] = useState<string>('');
+  const [legacyWorkEnd, setLegacyWorkEnd] = useState<string>('');
 
   const DEFAULT_CUSTOM = {
     0: { active: false, work_start: '', break_start: '', break_end: '', work_end: '' },
@@ -387,6 +394,13 @@ export const AdminPanel = ({
     setWorkEnd('');
     setWorkDays([1, 2, 3, 4, 5]);
     setWeeklyHours(44);
+    setLegacyEnabled(false);
+    setLegacyCutoffDate('2026-12-14');
+    setLegacyWeeklyHours(44);
+    setLegacyWorkStart('');
+    setLegacyBreakStart('');
+    setLegacyBreakEnd('');
+    setLegacyWorkEnd('');
     setScheduleType('standard');
     setCustomSchedule(DEFAULT_CUSTOM);
     setRadius(100);
@@ -412,6 +426,14 @@ export const AdminPanel = ({
     setWorkEnd(emp.work_end || '');
     setWorkDays(emp.work_days || [1, 2, 3, 4, 5]);
     setWeeklyHours(emp.weekly_hours || 44);
+    const leg = (emp.custom_schedule as any)?._legacy_before_cutoff;
+    setLegacyEnabled(Boolean(leg?.enabled));
+    setLegacyCutoffDate(leg?.cutoffDate || '2026-12-14');
+    setLegacyWeeklyHours(Number(leg?.weekly_hours) || 44);
+    setLegacyWorkStart(leg?.work_start || '');
+    setLegacyBreakStart(leg?.break_start || '');
+    setLegacyBreakEnd(leg?.break_end || '');
+    setLegacyWorkEnd(leg?.work_end || '');
     setScheduleType(emp.schedule_type || 'standard');
     setCustomSchedule(
       emp.custom_schedule && Object.keys(emp.custom_schedule).length > 0
@@ -475,6 +497,16 @@ export const AdminPanel = ({
       custom_schedule: {
         ...(selectedEmployee?.custom_schedule || {}),
         ...customSchedule,
+        _legacy_before_cutoff: {
+          enabled: legacyEnabled,
+          cutoffDate: legacyCutoffDate || '2026-12-14',
+          weekly_hours: legacyWeeklyHours || 44,
+          work_start: legacyWorkStart || null,
+          break_start: legacyBreakStart || null,
+          break_end: legacyBreakEnd || null,
+          work_end: legacyWorkEnd || null,
+          work_days: workDays,
+        },
       },
     };
 
@@ -1453,6 +1485,115 @@ export const AdminPanel = ({
                         )}
                       </div>
                     )}
+
+                    {/* Transição de Carga Horária: Jornada Anterior (antes de 14/12/2026) vs Nova (a partir de 14/12/2026) */}
+                    <div className="mt-4 pt-3 border-t border-industrial-border/80 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="flex items-center gap-2 text-xs font-bold text-industrial-text cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={legacyEnabled}
+                            onChange={(e) => setLegacyEnabled(e.target.checked)}
+                            className="w-4 h-4 accent-emerald-600 rounded"
+                          />
+                          <span>Manter contagem antiga (ex: 44h) antes da transição de jornada</span>
+                        </label>
+                        {legacyEnabled && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLegacyWeeklyHours(weeklyHours || 44);
+                              setLegacyWorkStart(workStart);
+                              setLegacyBreakStart(breakStart);
+                              setLegacyBreakEnd(breakEnd);
+                              setLegacyWorkEnd(workEnd);
+                            }}
+                            className="text-[11px] font-semibold px-2.5 py-1 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                            title="Copiar o horário atual (ex: 44h) para a jornada antiga antes de alterar para 42h"
+                          >
+                            Copiar horário atual p/ Antigo
+                          </button>
+                        )}
+                      </div>
+
+                      {legacyEnabled && (
+                        <div className="p-3 rounded-lg bg-amber-50/60 border border-amber-200 space-y-2.5">
+                          <p className="text-[11px] text-amber-900">
+                            Datas <strong>anteriores</strong> à data abaixo serão calculadas no Banco de Horas com a <strong>jornada antiga</strong>; datas <strong>a partir dela</strong> usarão a nova jornada cadastrada acima (ex: 42h / Escala 5x2).
+                          </p>
+                          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-xs">
+                            <div className="col-span-2 sm:col-span-1">
+                              <label className="block text-[10px] font-semibold text-industrial-muted mb-0.5">
+                                Nova a partir de
+                              </label>
+                              <input
+                                type="date"
+                                value={legacyCutoffDate}
+                                onChange={(e) => setLegacyCutoffDate(e.target.value || '2026-12-14')}
+                                className="w-full px-2 py-1.5 rounded border border-industrial-border bg-white font-semibold"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-industrial-muted mb-0.5">
+                                Carga Antiga (h)
+                              </label>
+                              <input
+                                type="number"
+                                min={10}
+                                max={48}
+                                value={legacyWeeklyHours}
+                                onChange={(e) => setLegacyWeeklyHours(Number(e.target.value) || 44)}
+                                className="w-full px-2 py-1.5 rounded border border-industrial-border bg-white font-bold text-center"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-industrial-muted mb-0.5">
+                                Entrada Antiga
+                              </label>
+                              <input
+                                type="time"
+                                value={legacyWorkStart}
+                                onChange={(e) => setLegacyWorkStart(e.target.value)}
+                                className="w-full px-2 py-1.5 rounded border border-industrial-border bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-industrial-muted mb-0.5">
+                                Início Almoço
+                              </label>
+                              <input
+                                type="time"
+                                value={legacyBreakStart}
+                                onChange={(e) => setLegacyBreakStart(e.target.value)}
+                                className="w-full px-2 py-1.5 rounded border border-industrial-border bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-industrial-muted mb-0.5">
+                                Fim Almoço
+                              </label>
+                              <input
+                                type="time"
+                                value={legacyBreakEnd}
+                                onChange={(e) => setLegacyBreakEnd(e.target.value)}
+                                className="w-full px-2 py-1.5 rounded border border-industrial-border bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-industrial-muted mb-0.5">
+                                Saída Antiga
+                              </label>
+                              <input
+                                type="time"
+                                value={legacyWorkEnd}
+                                onChange={(e) => setLegacyWorkEnd(e.target.value)}
+                                className="w-full px-2 py-1.5 rounded border border-industrial-border bg-white"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   {/* Biometria Section */}
