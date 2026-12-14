@@ -145,14 +145,22 @@ export const calculateTimeBank = (
         ? empLegacy.work_days
         : employee.work_days && employee.work_days.length > 0
         ? employee.work_days
-        : [1, 2, 3, 4, 5];
+        : [1, 2, 3, 4, 5, 6];
       if (legDays.includes(dayOfWeek)) {
-        const legWorkMins = calcShiftWorkMinutes(
-          empLegacy.work_start,
-          empLegacy.break_start,
-          empLegacy.break_end,
-          empLegacy.work_end
-        );
+        const isSatLegacy = dayOfWeek === 6 && Boolean(empLegacy.saturday_start && empLegacy.saturday_end);
+        const legWorkMins = isSatLegacy
+          ? calcShiftWorkMinutes(
+              empLegacy.saturday_start,
+              empLegacy.saturday_break_start,
+              empLegacy.saturday_break_end,
+              empLegacy.saturday_end
+            )
+          : calcShiftWorkMinutes(
+              empLegacy.work_start,
+              empLegacy.break_start,
+              empLegacy.break_end,
+              empLegacy.work_end
+            );
         const legFallback =
           legDays.length > 0 ? Math.round(((empLegacy.weekly_hours || 44) / legDays.length) * 60) : 0;
         expectedMinutesPerDay = legWorkMins > 0 ? legWorkMins : legFallback;

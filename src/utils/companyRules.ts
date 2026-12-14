@@ -245,6 +245,10 @@ export interface EmployeeLegacySchedule {
   break_start?: string | null;
   break_end?: string | null;
   work_end?: string | null;
+  saturday_start?: string | null;
+  saturday_break_start?: string | null;
+  saturday_break_end?: string | null;
+  saturday_end?: string | null;
   work_days?: number[];
 }
 
@@ -260,6 +264,10 @@ export function getEmployeeLegacySchedule(emp?: Employee | null): EmployeeLegacy
     break_start: raw.break_start || null,
     break_end: raw.break_end || null,
     work_end: raw.work_end || null,
+    saturday_start: raw.saturday_start || null,
+    saturday_break_start: raw.saturday_break_start || null,
+    saturday_break_end: raw.saturday_break_end || null,
+    saturday_end: raw.saturday_end || null,
     work_days: Array.isArray(raw.work_days) ? raw.work_days : undefined,
   };
 }

@@ -255,6 +255,11 @@ export const AdminPanel = ({
   const [legacyBreakStart, setLegacyBreakStart] = useState<string>('');
   const [legacyBreakEnd, setLegacyBreakEnd] = useState<string>('');
   const [legacyWorkEnd, setLegacyWorkEnd] = useState<string>('');
+  const [legacySatStart, setLegacySatStart] = useState<string>('');
+  const [legacySatBreakStart, setLegacySatBreakStart] = useState<string>('');
+  const [legacySatBreakEnd, setLegacySatBreakEnd] = useState<string>('');
+  const [legacySatEnd, setLegacySatEnd] = useState<string>('');
+  const [legacyWorkDays, setLegacyWorkDays] = useState<number[]>([1, 2, 3, 4, 5, 6]);
 
   const DEFAULT_CUSTOM = {
     0: { active: false, work_start: '', break_start: '', break_end: '', work_end: '' },
@@ -401,6 +406,11 @@ export const AdminPanel = ({
     setLegacyBreakStart('');
     setLegacyBreakEnd('');
     setLegacyWorkEnd('');
+    setLegacySatStart('');
+    setLegacySatBreakStart('');
+    setLegacySatBreakEnd('');
+    setLegacySatEnd('');
+    setLegacyWorkDays([1, 2, 3, 4, 5, 6]);
     setScheduleType('standard');
     setCustomSchedule(DEFAULT_CUSTOM);
     setRadius(100);
@@ -434,6 +444,17 @@ export const AdminPanel = ({
     setLegacyBreakStart(leg?.break_start || '');
     setLegacyBreakEnd(leg?.break_end || '');
     setLegacyWorkEnd(leg?.work_end || '');
+    setLegacySatStart(leg?.saturday_start || '');
+    setLegacySatBreakStart(leg?.saturday_break_start || '');
+    setLegacySatBreakEnd(leg?.saturday_break_end || '');
+    setLegacySatEnd(leg?.saturday_end || '');
+    setLegacyWorkDays(
+      Array.isArray(leg?.work_days) && leg.work_days.length > 0
+        ? leg.work_days
+        : emp.work_days && emp.work_days.length > 0
+        ? emp.work_days
+        : [1, 2, 3, 4, 5, 6]
+    );
     setScheduleType(emp.schedule_type || 'standard');
     setCustomSchedule(
       emp.custom_schedule && Object.keys(emp.custom_schedule).length > 0
@@ -505,7 +526,11 @@ export const AdminPanel = ({
           break_start: legacyBreakStart || null,
           break_end: legacyBreakEnd || null,
           work_end: legacyWorkEnd || null,
-          work_days: workDays,
+          saturday_start: legacySatStart || null,
+          saturday_break_start: legacySatBreakStart || null,
+          saturday_break_end: legacySatBreakEnd || null,
+          saturday_end: legacySatEnd || null,
+          work_days: legacyWorkDays,
         },
       },
     };
@@ -1503,10 +1528,21 @@ export const AdminPanel = ({
                             type="button"
                             onClick={() => {
                               setLegacyWeeklyHours(weeklyHours || 44);
-                              setLegacyWorkStart(workStart);
-                              setLegacyBreakStart(breakStart);
-                              setLegacyBreakEnd(breakEnd);
-                              setLegacyWorkEnd(workEnd);
+                              const mon = scheduleType === 'custom' ? customSchedule[1] : null;
+                              const sat = scheduleType === 'custom' ? customSchedule[6] : null;
+                              setLegacyWorkStart(mon?.work_start || workStart);
+                              setLegacyBreakStart(mon?.break_start || breakStart);
+                              setLegacyBreakEnd(mon?.break_end || breakEnd);
+                              setLegacyWorkEnd(mon?.work_end || workEnd);
+                              setLegacySatStart(sat?.active ? sat.work_start || '' : workStart);
+                              setLegacySatBreakStart(sat?.active ? sat.break_start || '' : '');
+                              setLegacySatBreakEnd(sat?.active ? sat.break_end || '' : '');
+                              setLegacySatEnd(sat?.active ? sat.work_end || '' : '');
+                              const copiedDays =
+                                scheduleType === 'custom'
+                                  ? [0, 1, 2, 3, 4, 5, 6].filter((d) => customSchedule[d]?.active)
+                                  : workDays;
+                              setLegacyWorkDays(copiedDays.length > 0 ? copiedDays : [1, 2, 3, 4, 5, 6]);
                             }}
                             className="text-[11px] font-semibold px-2.5 py-1 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                             title="Copiar o horário atual (ex: 44h) para a jornada antiga antes de alterar para 42h"
@@ -1589,6 +1625,85 @@ export const AdminPanel = ({
                                 onChange={(e) => setLegacyWorkEnd(e.target.value)}
                                 className="w-full px-2 py-1.5 rounded border border-industrial-border bg-white"
                               />
+                            </div>
+                          </div>
+
+                          {/* Horário de Sábado e Dias Trabalhados da Jornada Anterior */}
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs pt-1 border-t border-amber-200/70">
+                            <div>
+                              <label className="block text-[10px] font-semibold text-industrial-muted mb-0.5">
+                                Sáb Entrada (Antiga)
+                              </label>
+                              <input
+                                type="time"
+                                value={legacySatStart}
+                                onChange={(e) => setLegacySatStart(e.target.value)}
+                                className="w-full px-2 py-1.5 rounded border border-industrial-border bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-industrial-muted mb-0.5">
+                                Sáb Saída Almoço
+                              </label>
+                              <input
+                                type="time"
+                                value={legacySatBreakStart}
+                                onChange={(e) => setLegacySatBreakStart(e.target.value)}
+                                className="w-full px-2 py-1.5 rounded border border-industrial-border bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-industrial-muted mb-0.5">
+                                Sáb Volta Almoço
+                              </label>
+                              <input
+                                type="time"
+                                value={legacySatBreakEnd}
+                                onChange={(e) => setLegacySatBreakEnd(e.target.value)}
+                                className="w-full px-2 py-1.5 rounded border border-industrial-border bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-industrial-muted mb-0.5">
+                                Sáb Saída (Antiga)
+                              </label>
+                              <input
+                                type="time"
+                                value={legacySatEnd}
+                                onChange={(e) => setLegacySatEnd(e.target.value)}
+                                className="w-full px-2 py-1.5 rounded border border-industrial-border bg-white"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] font-semibold text-industrial-muted mb-1">
+                              Dias da Semana da Jornada Antiga (inclui Sábado):
+                            </label>
+                            <div className="flex flex-wrap gap-1.5">
+                              {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((dLabel, idx) => {
+                                const active = legacyWorkDays.includes(idx);
+                                return (
+                                  <button
+                                    key={dLabel}
+                                    type="button"
+                                    onClick={() =>
+                                      setLegacyWorkDays((prev) =>
+                                        prev.includes(idx)
+                                          ? prev.filter((x) => x !== idx)
+                                          : [...prev, idx].sort((a, b) => a - b)
+                                      )
+                                    }
+                                    className={`px-2.5 py-1 text-[11px] font-bold rounded-md border transition-colors ${
+                                      active
+                                        ? 'bg-amber-600 text-white border-amber-600'
+                                        : 'bg-white text-industrial-muted border-industrial-border hover:bg-amber-50'
+                                    }`}
+                                  >
+                                    {dLabel}
+                                  </button>
+                                );
+                              })}
                             </div>
                           </div>
                         </div>
